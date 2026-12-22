@@ -211,26 +211,105 @@ def prepare_corpus(scraped_file, output_dir, max_total_chars=2_000_000_000):
     # and a scraped news article is a very different length from a
     # downloaded Wikipedia page, so those two ratios can disagree a lot.
     print("\nStep 3: Combining and cleaning...")
-    tagged_documents = [("manual", t) for t in scraped_text] + [("downloaded", t) for t in hf_text]
 
-    # Clean each document, keeping its origin tag
-    cleaned_docs = []  # list of (origin, cleaned_doc_text)
-    for origin, doc in tagged_documents:
-        lines = doc.split('\n')
-        clean_lines = [clean_line(l) for l in lines]
-        clean_lines = [l for l in clean_lines if l and len(l) >= 10 and is_mostly_hindi(l)]
-        if clean_lines:
-            cleaned_docs.append((origin, '\n'.join(clean_lines)))
+    def clean_documents(raw_docs):
+        """
+        Apply our line-level cleaning filters to a list of raw documents.
+        Returns only the documents that still have content after cleaning
+        (a document can become empty if every line was junk/too-short).
+        """
+        cleaned = []
+        for doc in raw_docs:
+            lines = doc.split('\n')
+            clean_lines = [clean_line(l) for l in lines]
+            clean_lines = [l for l in clean_lines if l and len(l) >= 10 and is_mostly_hindi(l)]
+            if clean_lines:
+                cleaned.append('\n'.join(clean_lines))
+        return cleaned
 
-    print(f"  {len(cleaned_docs)} documents after cleaning")
+    # ⚠️ VIVA: We clean manual and downloaded text SEPARATELY first, instead
+    # of mixing them and cleaning together. Why? Manual (scraped) text and
+    # downloaded (Wikipedia) text don't survive our cleaning filters at the
+    # same rate — scraped news pages have more leftover junk (nav text,
+    # short lines) than already-tidy Wikipedia paragraphs. If we only
+    # capped the DOWNLOAD amount using the raw (pre-cleaning) scraped size,
+    # that unequal survival rate would quietly push the final manual
+    # fraction below 20%, no matter how much more we scraped — which is
+    # exactly what happened before this fix.
+    manual_cleaned = clean_documents(scraped_text)
+    downloaded_cleaned = clean_documents(hf_text)
+    print(f"  Manual (cleaned):     {len(manual_cleaned)} docs, "
+          f"{sum(len(d) for d in manual_cleaned)/1e6:.2f}M chars")
+    print(f"  Downloaded (cleaned): {len(downloaded_cleaned)} docs, "
+          f"{sum(len(d) for d in downloaded_cleaned)/1e6:.2f}M chars")
 
-    # Step 4: Deduplicate
+    # Step 4: Deduplicate — WITHIN each pool separately, before capping.
+    # ⚠️ VIVA: this order matters a lot. News articles repeat far more
+    # boilerplate lines (bylines, "also read" tags, standard phrases)
+    # across hundreds of scraped articles than random Wikipedia pages do.
+    # If we deduplicated the combined pool AFTER capping the downloaded
+    # amount, dedup would shrink the manual pool more than the downloaded
+    # one, and the ratio could drop back below 20% even though the cap
+    # looked correct beforehand. Deduplicating each pool first, THEN
+    # capping on the post-dedup sizes, measures the volume that will
+    # actually survive into the final corpus.
     print("\nStep 4: Deduplicating...")
-    # Flatten to (origin, line) pairs, deduplicate, then rejoin
-    tagged_lines = []
-    for origin, doc in cleaned_docs:
-        tagged_lines.extend((origin, line) for line in doc.split('\n'))
-    tagged_lines = deduplicate_lines(tagged_lines)
+    manual_lines = deduplicate_lines(
+        [("manual", line) for doc in manual_cleaned for line in doc.split('\n')]
+    )
+    downloaded_lines = deduplicate_lines(
+        [("downloaded", line) for doc in downloaded_cleaned for line in doc.split('\n')]
+    )
+    manual_chars_clean = sum(len(line) for _, line in manual_lines)
+    downloaded_chars_clean = sum(len(line) for _, line in downloaded_lines)
+    print(f"  Manual (post-dedup):     {len(manual_lines)} lines, {manual_chars_clean/1e6:.2f}M chars")
+    print(f"  Downloaded (post-dedup): {len(downloaded_lines)} lines, {downloaded_chars_clean/1e6:.2f}M chars")
+
+    # Now cap the downloaded lines to at most 3x the manual chars,
+    # measured AFTER dedup. 3x (not 4x) targets ~25% manual fraction,
+    # giving headroom above the 20% minimum even after the cross-pool
+    # dedup pass below removes a few more lines.
+    max_downloaded_chars = manual_chars_clean * 3
+    kept_downloaded = []
+    running_chars = 0
+    for origin, line in downloaded_lines:
+        if running_chars >= max_downloaded_chars:
+            break
+        kept_downloaded.append((origin, line))
+        running_chars += len(line)
+    if len(kept_downloaded) < len(downloaded_lines):
+        print(f"  Trimmed downloaded data from {downloaded_chars_clean/1e6:.2f}M to "
+              f"{running_chars/1e6:.2f}M chars to keep manual fraction >= 20%")
+    downloaded_lines = kept_downloaded
+
+    # Merge the two pools, then run ONE more dedup pass across both —
+    # this only catches rare exact-duplicate lines that happen to appear
+    # in both a scraped article and a downloaded Wikipedia page.
+    # Manual lines go FIRST so that if a line appears in both pools,
+    # the manual copy is kept and the downloaded copy is removed.
+    tagged_lines = deduplicate_lines(manual_lines + downloaded_lines)
+
+    # Safety net: if manual fraction is STILL below 20% after all the
+    # above steps, trim downloaded lines from the end until it hits 20%.
+    final_manual = sum(len(line) for orig, line in tagged_lines if orig == "manual")
+    final_downloaded = sum(len(line) for orig, line in tagged_lines if orig == "downloaded")
+    if final_manual + final_downloaded > 0:
+        current_frac = final_manual / (final_manual + final_downloaded)
+        if current_frac < 0.20:
+            # We need: manual / (manual + new_downloaded) >= 0.20
+            # => new_downloaded <= manual * 4
+            target_downloaded = int(final_manual * 4)
+            trimmed = []
+            running = 0
+            for orig, line in tagged_lines:
+                if orig == "downloaded":
+                    if running + len(line) > target_downloaded:
+                        continue  # skip this downloaded line
+                    running += len(line)
+                trimmed.append((orig, line))
+            print(f"  Safety trim: cut downloaded from {final_downloaded/1e6:.2f}M "
+                  f"to {running/1e6:.2f}M chars to guarantee >= 20% manual")
+            tagged_lines = trimmed
 
     # Step 5: Split into train/val/test
     # ⚠️ VIVA: We shuffle with a fixed seed for reproducibility.
@@ -287,10 +366,10 @@ def prepare_corpus(scraped_file, output_dir, max_total_chars=2_000_000_000):
     overall_total_chars = overall_manual_chars + overall_downloaded_chars
 
     stats = {
-        "total_documents": len(cleaned_docs),
+        "total_documents": len(manual_cleaned) + len(downloaded_cleaned),
         "total_lines": n,
         "scraped_documents": len(scraped_text),
-        "scraped_fraction_by_docs": len(scraped_text) / max(len(cleaned_docs), 1),
+        "scraped_fraction_by_docs": len(scraped_text) / max(len(manual_cleaned) + len(downloaded_cleaned), 1),
         "manual_chars": overall_manual_chars,
         "downloaded_chars": overall_downloaded_chars,
         "total_chars": overall_total_chars,
