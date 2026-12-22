@@ -117,6 +117,11 @@ def scrape_dainik_jagran_sitemap(session, max_articles=500):
         "https://www.jagran.com/punjab",
         "https://www.jagran.com/delhi-ncr",
         "https://www.jagran.com/maharashtra",
+        "https://www.jagran.com/chhattisgarh",
+        "https://www.jagran.com/jharkhand",
+        "https://www.jagran.com/himachal-pradesh",
+        "https://www.jagran.com/uttarakhand",
+        "https://www.jagran.com/news/career-news-hindi.html",
     ]
     article_id_pattern = re.compile(r'-\d{6,}\.html$')
     article_urls = []
@@ -201,7 +206,7 @@ def main():
 
     for source_name, url_finder in sources:
         print(f"\n--- Scraping {source_name} ---")
-        urls = url_finder(session, max_articles=300)
+        urls = url_finder(session, max_articles=500)
         source_text = []
 
         for i, url in enumerate(urls):
