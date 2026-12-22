@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Scraped / prepared data (large, regenerable — not committed)
+*.txt
+!requirements.txt
+*.json
+!LMA_Individual_Project_v1.pdf
+
+# Tokenizer artifacts
+*.model
+*.vocab

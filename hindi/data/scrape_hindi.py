@@ -94,27 +94,50 @@ def scrape_article(url, session):
 def scrape_dainik_jagran_sitemap(session, max_articles=500):
     """
     Scrape article URLs from Dainik Jagran (popular Hindi newspaper).
-    Strategy: We look at their national news section index pages
-    to find article links.
+    Strategy: visit several category + state index pages (one request each)
+    and collect links from all of them. A single index page only lists its
+    newest ~20 articles, so we need many pages to reach a useful volume.
+
+    ⚠️ VIVA: Jagran article URLs end in a 6+ digit numeric article ID,
+    e.g. ".../national-...-40477965.html". Category/nav pages (like
+    "national-news-hindi.html" itself) don't have that numeric suffix, so
+    matching on it — instead of just "/news/" + ".html" — filters those out.
     """
-    base_url = "https://www.jagran.com/news/national-news-hindi.html"
+    category_pages = [
+        "https://www.jagran.com/news/national-news-hindi.html",
+        "https://www.jagran.com/news/world-news-hindi.html",
+        "https://www.jagran.com/news/business-news-hindi.html",
+        "https://www.jagran.com/news/education-news-hindi.html",
+        "https://www.jagran.com/news/job-news-hindi.html",
+        "https://www.jagran.com/uttar-pradesh",
+        "https://www.jagran.com/bihar",
+        "https://www.jagran.com/rajasthan",
+        "https://www.jagran.com/madhya-pradesh",
+        "https://www.jagran.com/haryana",
+        "https://www.jagran.com/punjab",
+        "https://www.jagran.com/delhi-ncr",
+        "https://www.jagran.com/maharashtra",
+    ]
+    article_id_pattern = re.compile(r'-\d{6,}\.html$')
     article_urls = []
 
     print("Finding article URLs from Dainik Jagran...")
-    try:
-        resp = session.get(base_url, timeout=15)
-        soup = BeautifulSoup(resp.content, 'html.parser')
-        # Find article links — they typically contain '/news/' in the URL
-        for a_tag in soup.find_all('a', href=True):
-            href = a_tag['href']
-            if '/news/' in href and href.endswith('.html'):
-                full_url = href if href.startswith('http') else f"https://www.jagran.com{href}"
-                if full_url not in article_urls:
-                    article_urls.append(full_url)
-                    if len(article_urls) >= max_articles:
-                        break
-    except Exception as e:
-        print(f"Failed to get sitemap: {e}")
+    for page_url in category_pages:
+        try:
+            resp = session.get(page_url, timeout=15)
+            soup = BeautifulSoup(resp.content, 'html.parser')
+            for a_tag in soup.find_all('a', href=True):
+                href = a_tag['href']
+                if article_id_pattern.search(href):
+                    full_url = href if href.startswith('http') else f"https://www.jagran.com{href}"
+                    if full_url not in article_urls:
+                        article_urls.append(full_url)
+                        if len(article_urls) >= max_articles:
+                            break
+        except Exception as e:
+            print(f"  Failed to get {page_url}: {e}")
+        if len(article_urls) >= max_articles:
+            break
 
     print(f"Found {len(article_urls)} article URLs")
     return article_urls
@@ -123,24 +146,34 @@ def scrape_dainik_jagran_sitemap(session, max_articles=500):
 def scrape_navbharat_times(session, max_articles=500):
     """
     Scrape from NavBharat Times — another major Hindi news site.
+
+    ⚠️ VIVA: The old articlelist URL (.../articlelist/878156602.cms) now
+    404s — the site restructured its URLs. The homepage and a couple of
+    section pages still work and list current article links directly.
     """
-    base_url = "https://navbharattimes.indiatimes.com/india/articlelist/878156602.cms"
+    category_pages = [
+        "https://navbharattimes.indiatimes.com/",
+        "https://navbharattimes.indiatimes.com/tech",
+    ]
     article_urls = []
 
     print("Finding article URLs from NavBharat Times...")
-    try:
-        resp = session.get(base_url, timeout=15)
-        soup = BeautifulSoup(resp.content, 'html.parser')
-        for a_tag in soup.find_all('a', href=True):
-            href = a_tag['href']
-            if '/articleshow/' in href or '/news/' in href:
-                full_url = href if href.startswith('http') else f"https://navbharattimes.indiatimes.com{href}"
-                if full_url not in article_urls:
-                    article_urls.append(full_url)
-                    if len(article_urls) >= max_articles:
-                        break
-    except Exception as e:
-        print(f"Failed to get sitemap: {e}")
+    for page_url in category_pages:
+        try:
+            resp = session.get(page_url, timeout=15)
+            soup = BeautifulSoup(resp.content, 'html.parser')
+            for a_tag in soup.find_all('a', href=True):
+                href = a_tag['href']
+                if '/articleshow/' in href:
+                    full_url = href if href.startswith('http') else f"https://navbharattimes.indiatimes.com{href}"
+                    if full_url not in article_urls:
+                        article_urls.append(full_url)
+                        if len(article_urls) >= max_articles:
+                            break
+        except Exception as e:
+            print(f"  Failed to get {page_url}: {e}")
+        if len(article_urls) >= max_articles:
+            break
 
     print(f"Found {len(article_urls)} article URLs")
     return article_urls

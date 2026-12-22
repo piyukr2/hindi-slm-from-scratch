@@ -68,23 +68,35 @@ def scrape_onlinekhabar(session, max_articles=500):
     """
     OnlineKhabar is one of Nepal's most popular news portals.
     Published in Nepali (Devanagari script).
+
+    ⚠️ VIVA: visiting several section pages (not just the homepage) pulls in
+    a wider set of articles instead of just the latest ~20 — each section
+    shows its own recent articles, so the overlap between sections is low.
     """
-    base_url = "https://www.onlinekhabar.com/content/news"
+    category_pages = [
+        "https://www.onlinekhabar.com/content/news",
+        "https://www.onlinekhabar.com/content/business",
+        "https://www.onlinekhabar.com/content/sports",
+        "https://www.onlinekhabar.com/content/entertainment",
+    ]
     article_urls = []
 
     print("Finding article URLs from OnlineKhabar...")
-    try:
-        resp = session.get(base_url, timeout=15)
-        soup = BeautifulSoup(resp.content, 'html.parser')
-        for a_tag in soup.find_all('a', href=True):
-            href = a_tag['href']
-            if 'onlinekhabar.com' in href and '/20' in href:
-                if href not in article_urls:
-                    article_urls.append(href)
-                    if len(article_urls) >= max_articles:
-                        break
-    except Exception as e:
-        print(f"Failed to get article list: {e}")
+    for page_url in category_pages:
+        try:
+            resp = session.get(page_url, timeout=15)
+            soup = BeautifulSoup(resp.content, 'html.parser')
+            for a_tag in soup.find_all('a', href=True):
+                href = a_tag['href']
+                if 'onlinekhabar.com' in href and '/20' in href:
+                    if href not in article_urls:
+                        article_urls.append(href)
+                        if len(article_urls) >= max_articles:
+                            break
+        except Exception as e:
+            print(f"  Failed to get {page_url}: {e}")
+        if len(article_urls) >= max_articles:
+            break
 
     print(f"Found {len(article_urls)} article URLs")
     return article_urls
@@ -94,22 +106,30 @@ def scrape_setopati(session, max_articles=500):
     """
     Setopati is another major Nepali news site.
     """
-    base_url = "https://www.setopati.com/"
+    category_pages = [
+        "https://www.setopati.com/",
+        "https://www.setopati.com/politics",
+        "https://www.setopati.com/business",
+        "https://www.setopati.com/sports",
+    ]
     article_urls = []
 
     print("Finding article URLs from Setopati...")
-    try:
-        resp = session.get(base_url, timeout=15)
-        soup = BeautifulSoup(resp.content, 'html.parser')
-        for a_tag in soup.find_all('a', href=True):
-            href = a_tag['href']
-            if 'setopati.com' in href and len(href) > 30:
-                if href not in article_urls:
-                    article_urls.append(href)
-                    if len(article_urls) >= max_articles:
-                        break
-    except Exception as e:
-        print(f"Failed to get article list: {e}")
+    for page_url in category_pages:
+        try:
+            resp = session.get(page_url, timeout=15)
+            soup = BeautifulSoup(resp.content, 'html.parser')
+            for a_tag in soup.find_all('a', href=True):
+                href = a_tag['href']
+                if 'setopati.com' in href and len(href) > 30:
+                    if href not in article_urls:
+                        article_urls.append(href)
+                        if len(article_urls) >= max_articles:
+                            break
+        except Exception as e:
+            print(f"  Failed to get {page_url}: {e}")
+        if len(article_urls) >= max_articles:
+            break
 
     print(f"Found {len(article_urls)} article URLs")
     return article_urls
