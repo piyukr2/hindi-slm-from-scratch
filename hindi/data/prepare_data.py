@@ -102,8 +102,8 @@ def load_huggingface_hindi(max_chars=None):
     Load Hindi text from Hugging Face datasets.
     Uses the 'datasets' library (pip install datasets).
 
-    We use ai4bharat/sangraha which is a large cleaned Hindi corpus,
-    and Hindi Wikipedia for high-quality encyclopedic text.
+    We use Hindi Wikipedia for high-quality encyclopedic text, and
+    FineWeb-2 (a large public web corpus) for volume.
     """
     from datasets import load_dataset
 
@@ -129,12 +129,19 @@ def load_huggingface_hindi(max_chars=None):
     except Exception as e:
         print(f"  Wikipedia loading failed: {e}")
 
-    # Source 2: CulturaX Hindi (large web corpus)
-    print("Loading CulturaX Hindi...")
+    # Source 2: FineWeb-2 Hindi (large cleaned web corpus).
+    # ⚠️ VIVA: We switched away from CulturaX/OSCAR because both are
+    # "gated" datasets on Hugging Face (they require logging in and
+    # accepting a license before download), so load_dataset() fails with
+    # an authentication error when run anonymously on Colab. FineWeb-2
+    # is public with no login needed, and it is what actually gives us
+    # the extra volume Wikipedia alone cannot (Wikipedia is a fixed,
+    # fairly small snapshot — it runs out at ~244M chars for Hindi).
+    print("Loading FineWeb-2 Hindi...")
     try:
-        culturax = load_dataset("uonlp/CulturaX", "hi",
-                               split="train", streaming=True)
-        for i, example in enumerate(culturax):
+        fineweb = load_dataset("HuggingFaceFW/fineweb-2", "hin_Deva",
+                              split="train", streaming=True)
+        for i, example in enumerate(fineweb):
             text = example.get('text', '')
             if text and is_mostly_hindi(text[:200]):
                 cleaned = normalize_text(text)
@@ -144,28 +151,9 @@ def load_huggingface_hindi(max_chars=None):
             if max_chars and char_count >= max_chars:
                 break
             if i % 50000 == 0:
-                print(f"  CulturaX: {i} docs, {char_count/1e6:.1f}M chars")
+                print(f"  FineWeb-2: {i} docs, {char_count/1e6:.1f}M chars")
     except Exception as e:
-        print(f"  CulturaX loading failed: {e}")
-        # Fallback: try OSCAR
-        print("  Trying OSCAR as fallback...")
-        try:
-            oscar = load_dataset("oscar-corpus/OSCAR-2301", "hi",
-                                split="train", streaming=True,
-                                trust_remote_code=True)
-            for i, example in enumerate(oscar):
-                text = example.get('text', '')
-                if text and is_mostly_hindi(text[:200]):
-                    cleaned = normalize_text(text)
-                    all_text.append(cleaned)
-                    char_count += len(cleaned)
-
-                if max_chars and char_count >= max_chars:
-                    break
-                if i % 50000 == 0:
-                    print(f"  OSCAR: {i} docs, {char_count/1e6:.1f}M chars")
-        except Exception as e2:
-            print(f"  OSCAR also failed: {e2}")
+        print(f"  FineWeb-2 loading failed: {e}")
 
     print(f"Total from HuggingFace: {len(all_text)} documents, {char_count/1e6:.1f}M chars")
     return all_text

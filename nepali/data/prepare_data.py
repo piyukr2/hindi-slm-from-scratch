@@ -71,7 +71,7 @@ def load_huggingface_nepali(max_chars=None):
     Load Nepali text from Hugging Face.
     Nepali is lower-resource, so we try multiple sources:
     1. Nepali Wikipedia
-    2. CulturaX Nepali
+    2. FineWeb-2 Nepali (large public web corpus)
     3. cc100 Nepali (fallback)
     """
     from datasets import load_dataset
@@ -97,12 +97,17 @@ def load_huggingface_nepali(max_chars=None):
     except Exception as e:
         print(f"  Wikipedia failed: {e}")
 
-    # Source 2: CulturaX Nepali
-    print("Loading CulturaX Nepali...")
+    # Source 2: FineWeb-2 Nepali (large cleaned web corpus).
+    # ⚠️ VIVA: CulturaX is a "gated" dataset on Hugging Face — it needs
+    # login + license acceptance, so it fails with an auth error when
+    # loaded anonymously on Colab. FineWeb-2 is public, no login needed,
+    # and gives us far more volume than Nepali Wikipedia alone (Nepali
+    # Wikipedia is small and quickly runs out).
+    print("Loading FineWeb-2 Nepali...")
     try:
-        culturax = load_dataset("uonlp/CulturaX", "ne",
-                               split="train", streaming=True)
-        for i, example in enumerate(culturax):
+        fineweb = load_dataset("HuggingFaceFW/fineweb-2", "npi_Deva",
+                              split="train", streaming=True)
+        for i, example in enumerate(fineweb):
             text = example.get('text', '')
             if text and is_mostly_devanagari(text[:200]):
                 cleaned = normalize_text(text)
@@ -111,9 +116,9 @@ def load_huggingface_nepali(max_chars=None):
             if max_chars and char_count >= max_chars:
                 break
             if i % 10000 == 0:
-                print(f"  CulturaX: {i} docs, {char_count/1e6:.1f}M chars")
+                print(f"  FineWeb-2: {i} docs, {char_count/1e6:.1f}M chars")
     except Exception as e:
-        print(f"  CulturaX failed: {e}")
+        print(f"  FineWeb-2 failed: {e}")
 
     # Source 3: cc100 Nepali (fallback)
     if max_chars and char_count < max_chars:
