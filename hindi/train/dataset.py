@@ -74,12 +74,14 @@ class TextDataset(Dataset):
         token_id_arrays = []
         total_chars = 0
         total_tokens_so_far = 0
+        chunk_num = 0
         with open(text_file, 'r', encoding='utf-8') as f:
             while True:
                 text_chunk = f.read(READ_CHUNK_CHARS)
                 if not text_chunk:
                     break
                 total_chars += len(text_chunk)
+                chunk_num += 1
 
                 # encode() returns a plain Python list for this SMALL chunk
                 # only — converting to numpy int32 right away (vocab_size
@@ -89,6 +91,13 @@ class TextDataset(Dataset):
                 ids = self.sp.encode(text_chunk)
                 token_id_arrays.append(np.array(ids, dtype=np.int32))
                 total_tokens_so_far += len(ids)
+
+                # ⚠️ Progress print — this loop is CPU-only and tokenizes
+                # ~100 chunks for the full 2B-character corpus, which can
+                # take several minutes with no other output in between.
+                # Printing per chunk proves it's still working, not stuck.
+                print(f"  Chunk {chunk_num}: {total_chars/1e6:,.0f}M chars read, "
+                      f"{total_tokens_so_far/1e6:,.1f}M tokens so far")
 
                 if max_tokens is not None and total_tokens_so_far >= max_tokens:
                     break

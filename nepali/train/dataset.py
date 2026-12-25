@@ -39,16 +39,24 @@ class TextDataset(Dataset):
         token_id_arrays = []
         total_chars = 0
         total_tokens_so_far = 0
+        chunk_num = 0
         with open(text_file, 'r', encoding='utf-8') as f:
             while True:
                 text_chunk = f.read(READ_CHUNK_CHARS)
                 if not text_chunk:
                     break
                 total_chars += len(text_chunk)
+                chunk_num += 1
 
                 ids = self.sp.encode(text_chunk)
                 token_id_arrays.append(np.array(ids, dtype=np.int32))
                 total_tokens_so_far += len(ids)
+
+                # Progress print — proves this CPU-only loop is still
+                # working, since it can run silently for several minutes
+                # on a multi-billion-character corpus.
+                print(f"  Chunk {chunk_num}: {total_chars/1e6:,.0f}M chars read, "
+                      f"{total_tokens_so_far/1e6:,.1f}M tokens so far")
 
                 if max_tokens is not None and total_tokens_so_far >= max_tokens:
                     break

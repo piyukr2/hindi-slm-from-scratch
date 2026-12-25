@@ -368,6 +368,12 @@ def train(data_dir, tokenizer_path, checkpoint_dir, log_dir,
                 elapsed = time.time() - start_time
                 tokens_per_sec = (global_step - start_step) * config.batch_size * config.max_seq_len / elapsed
 
+                # ⚠️ VIVA: total_steps_planned is the full training length —
+                # all epochs, not just the current one — so this percentage
+                # reflects overall progress, not just progress within an epoch.
+                total_steps_planned = config.num_epochs * len(train_loader)
+                pct_done = global_step / total_steps_planned * 100
+
                 log_entry = {
                     'step': global_step,
                     'epoch': epoch,
@@ -377,7 +383,7 @@ def train(data_dir, tokenizer_path, checkpoint_dir, log_dir,
                 }
                 training_log.append(log_entry)
 
-                print(f"  Step {global_step:>6d} | "
+                print(f"  Step {global_step:>6d}/{total_steps_planned} ({pct_done:5.1f}%) | "
                       f"Loss: {last_train_loss:.4f} | "
                       f"LR: {lr:.2e} | "
                       f"Tok/s: {tokens_per_sec:,.0f}")

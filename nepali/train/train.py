@@ -175,11 +175,14 @@ def train(data_dir, tokenizer_path, checkpoint_dir, log_dir,
             if global_step % 100 == 0:
                 elapsed = time.time() - start_time
                 tokens_per_sec = (global_step - start_step) * config.batch_size * config.max_seq_len / elapsed
+                total_steps_planned = config.num_epochs * len(train_loader)
+                pct_done = global_step / total_steps_planned * 100
                 training_log.append({
                     'step': global_step, 'train_loss': last_train_loss,
                     'lr': lr, 'tokens_per_sec': tokens_per_sec,
                 })
-                print(f"  Step {global_step:>6d} | Loss: {last_train_loss:.4f} | "
+                print(f"  Step {global_step:>6d}/{total_steps_planned} ({pct_done:5.1f}%) | "
+                      f"Loss: {last_train_loss:.4f} | "
                       f"LR: {lr:.2e} | Tok/s: {tokens_per_sec:,.0f}")
 
             if global_step % config.eval_every == 0:
