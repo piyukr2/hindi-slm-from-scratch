@@ -105,7 +105,11 @@ class ModelConfig:
         self.warmup_steps = 2000
 
         # How often to save a checkpoint (in steps)
-        self.checkpoint_every = 5000
+        # ⚠️ VIVA: Lower = safer against crashes/Colab disconnects (less lost
+        # progress), but writes a ~100MB+ file to Drive more often, which
+        # costs time. 1000 matches our eval_every, so every validation also
+        # gets a resumable checkpoint.
+        self.checkpoint_every = 1000
 
         # How often to evaluate on validation set (in steps)
         self.eval_every = 1000

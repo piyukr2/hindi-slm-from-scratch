@@ -38,7 +38,7 @@ class ModelConfig:
         self.batch_size = 32
         self.num_epochs = 2
         self.warmup_steps = 2000
-        self.checkpoint_every = 5000
+        self.checkpoint_every = 1000
         self.eval_every = 1000
         self.max_grad_norm = 1.0
 
