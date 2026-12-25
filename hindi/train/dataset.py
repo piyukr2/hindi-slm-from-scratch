@@ -20,7 +20,20 @@ TENSOR SHAPES:
 import torch
 from torch.utils.data import Dataset, DataLoader
 import sentencepiece as spm
+import numpy as np
 import os
+
+# ⚠️ VIVA: How much text (in characters) we read and tokenize at once.
+# Reading + tokenizing the WHOLE file in one call used to crash Colab
+# with an out-of-memory error once our corpus grew past ~2 billion
+# characters — a plain Python list of ~460M token-id integers takes
+# 30+ bytes PER INTEGER (object overhead), i.e. 15-20+ GB of RAM, on
+# top of holding the raw text string itself. Reading in fixed-size
+# chunks keeps only a small slice of raw text in memory at a time, and
+# each chunk's token ids are immediately converted to a compact numpy
+# int32 array (4 bytes per token, no per-object overhead) before the
+# next chunk is read.
+READ_CHUNK_CHARS = 20_000_000
 
 
 class TextDataset(Dataset):
@@ -51,17 +64,42 @@ class TextDataset(Dataset):
         print(f"Loaded tokenizer: {tokenizer_path}")
         print(f"  Vocab size: {self.sp.get_piece_size()}")
 
-        # ===== STEP 2: Read and tokenize the text file =====
-        print(f"Reading {text_file}...")
+        # ===== STEP 2: Read and tokenize the text file IN CHUNKS =====
+        # ⚠️ VIVA: We never hold the whole file's text OR the whole file's
+        # token ids as one big Python object. We read a chunk of raw text,
+        # tokenize just that chunk, immediately convert its ids to a
+        # compact numpy int32 array, and move on — so peak memory is
+        # bounded by one chunk, not by the whole corpus.
+        print(f"Reading {text_file} in chunks of {READ_CHUNK_CHARS:,} characters...")
+        token_id_arrays = []
+        total_chars = 0
+        total_tokens_so_far = 0
         with open(text_file, 'r', encoding='utf-8') as f:
-            text = f.read()
-        print(f"  Text length: {len(text):,} characters")
+            while True:
+                text_chunk = f.read(READ_CHUNK_CHARS)
+                if not text_chunk:
+                    break
+                total_chars += len(text_chunk)
 
-        # Tokenize the entire text into one long list of token IDs
-        # ⚠️ VIVA: encode() converts text → list of integer token IDs
-        # e.g. "नमस्ते दुनिया" → [5234, 128, 44, 892, 7]
-        print("Tokenizing (this may take a few minutes for large files)...")
-        all_token_ids = self.sp.encode(text)
+                # encode() returns a plain Python list for this SMALL chunk
+                # only — converting to numpy int32 right away (vocab_size
+                # 32000 easily fits in int32) is what keeps memory low,
+                # since numpy stores 4 raw bytes per token with no Python
+                # object overhead, versus 30+ bytes per token in a list.
+                ids = self.sp.encode(text_chunk)
+                token_id_arrays.append(np.array(ids, dtype=np.int32))
+                total_tokens_so_far += len(ids)
+
+                if max_tokens is not None and total_tokens_so_far >= max_tokens:
+                    break
+
+        print(f"  Text length: {total_chars:,} characters")
+
+        # One single concatenation at the end — still just one allocation
+        # of the FINAL size we need (numpy, so compact), not one allocation
+        # per chunk accumulating overhead.
+        all_token_ids = np.concatenate(token_id_arrays) if token_id_arrays else np.array([], dtype=np.int32)
+        del token_id_arrays  # free the per-chunk arrays now that they're merged
         print(f"  Total tokens: {len(all_token_ids):,}")
 
         # Optional: cap the number of tokens (for quick debugging)
@@ -83,12 +121,16 @@ class TextDataset(Dataset):
         all_token_ids = all_token_ids[:total_tokens_used]
 
         # Reshape into (n_chunks, max_seq_len)
-        # ⚠️ VIVA: We store this as a tensor for fast indexing.
-        # torch.tensor() copies the data into GPU-friendly format.
-        self.chunks = torch.tensor(all_token_ids, dtype=torch.long).view(n_chunks, max_seq_len)
+        # ⚠️ VIVA: We keep this as int32 (not int64/"long") to use half the
+        # memory — 4 bytes/token instead of 8. PyTorch's embedding lookup
+        # needs int64 indices, so __getitem__ below casts to .long() on
+        # the much smaller PER-EXAMPLE slice, not on the whole dataset.
+        self.chunks = torch.from_numpy(
+            all_token_ids.reshape(n_chunks, max_seq_len)
+        )
 
         print(f"  Created {n_chunks:,} chunks of length {max_seq_len}")
-        print(f"  Tokens used: {total_tokens_used:,} ({total_tokens_used/len(all_token_ids)*100:.1f}%)")
+        print(f"  Tokens used: {total_tokens_used:,} ({total_tokens_used/max(len(all_token_ids), 1)*100:.1f}%)")
 
     def __len__(self):
         """How many training examples (chunks) do we have?"""
@@ -106,7 +148,10 @@ class TextDataset(Dataset):
         So the model learns: given tokens[0..t], predict tokens[t+1].
         We return the full chunk and let the model handle the shifting.
         """
-        chunk = self.chunks[idx]
+        # .long() converts this ONE example (512 ints) from int32 to
+        # int64 — cheap, since it only touches a tiny slice, not the
+        # whole dataset's worth of chunks.
+        chunk = self.chunks[idx].long()
         return chunk, chunk  # (input_ids, targets) — both are the same chunk
 
 
