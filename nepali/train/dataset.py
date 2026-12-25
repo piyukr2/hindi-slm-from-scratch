@@ -8,7 +8,17 @@ HOW:  See hindi/train/dataset.py for detailed explanations.
 import torch
 from torch.utils.data import Dataset, DataLoader
 import sentencepiece as spm
+import numpy as np
 import os
+
+# ⚠️ VIVA: See hindi/train/dataset.py for the full explanation. Reading
+# and tokenizing the WHOLE file in one call used to crash Colab with an
+# out-of-memory error once our corpus grew large — a plain Python list
+# of hundreds of millions of token-id integers takes 30+ bytes PER
+# INTEGER (object overhead). Reading in fixed-size chunks and converting
+# each chunk's ids to a compact numpy int32 array immediately keeps peak
+# memory bounded by one chunk, not by the whole corpus.
+READ_CHUNK_CHARS = 20_000_000
 
 
 class TextDataset(Dataset):
@@ -24,14 +34,29 @@ class TextDataset(Dataset):
         print(f"Loaded tokenizer: {tokenizer_path}")
         print(f"  Vocab size: {self.sp.get_piece_size()}")
 
-        # Read and tokenize
-        print(f"Reading {text_file}...")
+        # Read and tokenize IN CHUNKS (memory-efficient — see note above)
+        print(f"Reading {text_file} in chunks of {READ_CHUNK_CHARS:,} characters...")
+        token_id_arrays = []
+        total_chars = 0
+        total_tokens_so_far = 0
         with open(text_file, 'r', encoding='utf-8') as f:
-            text = f.read()
-        print(f"  Text length: {len(text):,} characters")
+            while True:
+                text_chunk = f.read(READ_CHUNK_CHARS)
+                if not text_chunk:
+                    break
+                total_chars += len(text_chunk)
 
-        print("Tokenizing...")
-        all_token_ids = self.sp.encode(text)
+                ids = self.sp.encode(text_chunk)
+                token_id_arrays.append(np.array(ids, dtype=np.int32))
+                total_tokens_so_far += len(ids)
+
+                if max_tokens is not None and total_tokens_so_far >= max_tokens:
+                    break
+
+        print(f"  Text length: {total_chars:,} characters")
+
+        all_token_ids = np.concatenate(token_id_arrays) if token_id_arrays else np.array([], dtype=np.int32)
+        del token_id_arrays
         print(f"  Total tokens: {len(all_token_ids):,}")
 
         if max_tokens is not None and len(all_token_ids) > max_tokens:
@@ -42,14 +67,16 @@ class TextDataset(Dataset):
         n_chunks = len(all_token_ids) // max_seq_len
         total_tokens_used = n_chunks * max_seq_len
         all_token_ids = all_token_ids[:total_tokens_used]
-        self.chunks = torch.tensor(all_token_ids, dtype=torch.long).view(n_chunks, max_seq_len)
+        # ⚠️ VIVA: kept as int32 (not int64) to halve memory — __getitem__
+        # casts to .long() per-example, not on the whole dataset at once.
+        self.chunks = torch.from_numpy(all_token_ids.reshape(n_chunks, max_seq_len))
         print(f"  Created {n_chunks:,} chunks of length {max_seq_len}")
 
     def __len__(self):
         return self.chunks.size(0)
 
     def __getitem__(self, idx):
-        chunk = self.chunks[idx]
+        chunk = self.chunks[idx].long()
         return chunk, chunk
 
 
