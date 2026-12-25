@@ -38,22 +38,30 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ===== CONFIGURATION =====
 
-# ⚠️ VIVA: This is the "heavy scrape" target from the manual-vs-downloaded
-# token math we worked out: to legitimately support a ~100-200M token total
-# corpus at >=20% manual, we need tens of millions of manually-scraped
-# characters. 150M characters is our target (roughly ~30-35M tokens, since
-# our tokenizer averages ~4.4 characters per token on this kind of text).
-TARGET_CHARS = 150_000_000
+# ⚠️ VIVA: We raised this target after measuring that only ~55% of raw
+# scraped characters survive cleaning + deduplication (lots of repeated
+# boilerplate — bylines, "read more" links, nav text — across articles
+# from the same site). Hindi is our HIGH-RESOURCE language and needs to
+# approach a 500M-token (~2B character) total corpus while keeping
+# manual data >=20% of that. Since downloaded data is capped at 3x the
+# surviving manual volume, manual needs to reach ~400-500M characters
+# AFTER dedup — which at a ~55% survival rate means scraping roughly
+# 800M-900M RAW characters. 900M is our new target.
+TARGET_CHARS = 900_000_000
 
 # Cap on how many article URLs we pull from any ONE site's sitemap tree.
-# Prevents one huge sitemap from eating the whole run.
-MAX_URLS_PER_SITE = 40_000
+# Raised alongside TARGET_CHARS and the longer SITES list below, so we
+# have enough candidate URLs in total to actually reach the new target.
+MAX_URLS_PER_SITE = 60_000
 
 # How many articles to fetch at once, across ALL sites combined.
 # ⚠️ VIVA: This is NOT "requests per second" — each worker still waits
 # for the per-domain rate limit below. It's how many fetches can be
 # in-flight simultaneously (some waiting on different domains at once).
-MAX_WORKERS = 8
+# Raised slightly since we now have more sites (more domains to spread
+# requests across), so a higher pool size still respects each site's
+# own per-domain limit while increasing overall throughput.
+MAX_WORKERS = 12
 
 # ⚠️ VIVA: Minimum seconds between two requests to the SAME domain.
 # This is the politeness rule: no matter how many workers we run, any
@@ -66,12 +74,24 @@ DEVANAGARI_RANGE = r'[\u0900-\u097F]'
 
 # News sites to scrape. We only give the HOMEPAGE — the script discovers
 # each site's real sitemap location from its robots.txt at runtime.
+# ⚠️ VIVA: We deliberately scrape from MANY different sites rather than
+# fewer sites with a higher per-site cap. Articles from the SAME site
+# share far more boilerplate (standard bylines, footer text, "related
+# articles" blocks) than articles from DIFFERENT sites — so spreading
+# our target across more domains gives more UNIQUE content per raw
+# character scraped, raising our dedup survival rate.
 SITES = [
     {"name": "Dainik Jagran", "homepage": "https://www.jagran.com/"},
     {"name": "NavBharat Times", "homepage": "https://navbharattimes.indiatimes.com/"},
     {"name": "OneIndia Hindi", "homepage": "https://hindi.oneindia.com/"},
     {"name": "Webdunia Hindi", "homepage": "https://m-hindi.webdunia.com/"},
     {"name": "Prabhasakshi", "homepage": "https://www.prabhasakshi.com/"},
+    {"name": "Amar Ujala", "homepage": "https://www.amarujala.com/"},
+    {"name": "Dainik Bhaskar", "homepage": "https://www.bhaskar.com/"},
+    {"name": "Patrika", "homepage": "https://www.patrika.com/"},
+    {"name": "News18 Hindi", "homepage": "https://hindi.news18.com/"},
+    {"name": "Zee News Hindi", "homepage": "https://zeenews.india.com/hindi/"},
+    {"name": "Aaj Tak", "homepage": "https://www.aajtak.in/"},
 ]
 
 # Where we keep track of progress (so we can resume)

@@ -38,9 +38,19 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 # ===== CONFIGURATION =====
 # See hindi/data/scrape_hindi.py for detailed reasoning behind each value.
 
-TARGET_CHARS = 150_000_000
-MAX_URLS_PER_SITE = 40_000
-MAX_WORKERS = 8
+# ⚠️ VIVA: Raised for the same reason as the Hindi scraper — only
+# ~55% of raw scraped characters survive cleaning + dedup. Nepali is
+# explicitly our LOWER-RESOURCE language, so the project spec allows
+# falling short of the 500M-token target with an honest, documented
+# shortfall (see the "if total_chars < 500M" note in prepare_data.py).
+# Still, we raise the target and add more sites to get as close as the
+# actual available Nepali web content allows — this script safely
+# stops early and reports "ran out of candidate URLs" if it exhausts
+# everything before reaching TARGET_CHARS, which is an expected outcome
+# here, not a bug.
+TARGET_CHARS = 900_000_000
+MAX_URLS_PER_SITE = 60_000
+MAX_WORKERS = 12
 MIN_DOMAIN_INTERVAL = 0.5
 REQUEST_TIMEOUT = 15
 
@@ -48,10 +58,17 @@ DEVANAGARI_RANGE = r'[\u0900-\u097F]'
 
 # Sites with confirmed, discoverable sitemaps (verified live before writing
 # this script, by reading each site's actual robots.txt — not guessed).
+# ⚠️ VIVA: more sites = more unique content per raw character scraped,
+# since different sites don't share the same boilerplate/bylines that
+# inflate duplication when scraping too heavily from one site.
 SITES = [
     {"name": "Setopati", "homepage": "https://www.setopati.com/"},
     {"name": "Khabarhub", "homepage": "https://khabarhub.com/"},
     {"name": "Nayapatrika", "homepage": "https://nayapatrikadaily.com/"},
+    {"name": "Ratopati", "homepage": "https://ratopati.com/"},
+    {"name": "Nagarik News", "homepage": "https://nagariknews.nagariknetwork.com/"},
+    {"name": "Ujyaalo Online", "homepage": "https://www.ujyaaloonline.com/"},
+    {"name": "Lokaantar", "homepage": "https://lokaantar.com/"},
 ]
 
 # OnlineKhabar has no sitemap we could discover, so it gets the older,
