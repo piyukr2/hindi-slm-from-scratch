@@ -156,44 +156,28 @@ print("Loss curve saved to report/hindi_loss_curve.png")
 
 
 # ===== CELL 7: Generate Sample Text =====
+# Uses hindi/eval/generate.py — loads the BEST checkpoint (lowest val loss,
+# from checkpoints_full/best/), not the final-step checkpoint.
 
 """
-import torch
-import sentencepiece as spm
-import sys, os
+import sys
 sys.path.insert(0, PROJECT_DIR)
 
-from hindi.configs.model_config import ModelConfig
-from hindi.model.transformer import build_model_from_config
+from hindi.eval.generate import run_generation
 
-# Load model from best checkpoint
-config = ModelConfig()
-model = build_model_from_config(config)
-best_ckpt = os.path.join(PROJECT_DIR, 'hindi', 'train', 'checkpoints', 'best', 'latest.pt')
-ckpt = torch.load(best_ckpt, map_location='cuda', weights_only=False)
-model.load_state_dict(ckpt['model_state_dict'])
-model = model.to('cuda')
-model.eval()
+results = run_generation(PROJECT_DIR)
+"""
 
-# Load tokenizer
-sp = spm.SentencePieceProcessor()
-sp.load(os.path.join(PROJECT_DIR, 'hindi', 'tokenizer', 'hindi_sp.model'))
 
-# Generate from different prompts
-prompts = [
-    "भारत एक",
-    "आज का मौसम",
-    "प्रधानमंत्री ने",
-]
+# ===== CELL 8: Test-Set Perplexity and Bits-Per-Byte =====
+# Uses hindi/eval/metrics.py — reports PPL and BPB on the held-out
+# hindi/data/test.txt (never seen during training or validation).
 
-for prompt in prompts:
-    input_ids = sp.encode(prompt)
-    input_tensor = torch.tensor([input_ids], device='cuda')
+"""
+import sys
+sys.path.insert(0, PROJECT_DIR)
 
-    for temp in [0.0, 0.5, 1.0]:
-        output = model.generate(input_tensor, max_new_tokens=50, temperature=temp)
-        text = sp.decode(output[0].tolist())
-        print(f"\\nPrompt: {prompt}")
-        print(f"Temp={temp}: {text}")
-    print("-" * 60)
+from hindi.eval.metrics import run_metrics
+
+metrics = run_metrics(PROJECT_DIR)
 """
