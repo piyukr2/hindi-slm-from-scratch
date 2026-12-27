@@ -61,7 +61,7 @@ from hindi.train.dataset import TextDataset
 # ============================================================
 
 def build_reference_pairs(test_file, tokenizer_path, max_seq_len,
-                           prefix_tokens=20, n_examples=50):
+                           prefix_tokens=20, continuation_tokens=40, n_examples=20):
     """
     Cut held-out test chunks into (prefix, reference) pairs.
 
@@ -70,8 +70,19 @@ def build_reference_pairs(test_file, tokenizer_path, max_seq_len,
     — no separate, inconsistent preprocessing path.
 
     Each test chunk of length max_seq_len is split:
-        prefix    = chunk[:prefix_tokens]       — the prompt we feed the model
-        reference = chunk[prefix_tokens:]       — the "ground truth" continuation
+        prefix    = chunk[:prefix_tokens]                                — the prompt we feed the model
+        reference = chunk[prefix_tokens : prefix_tokens+continuation_tokens] — the "ground truth" continuation
+
+    ⚠️ VIVA: continuation_tokens caps the reference (and therefore the
+    generated hypothesis, which is made the SAME length — see
+    generate_hypotheses) at a small, fixed length instead of using
+    "everything left in the chunk" (which would be ~490 tokens). Why this
+    matters: model.generate() has no KV-cache, so it reruns a full forward
+    pass at EVERY new token — generation cost grows roughly with the
+    SQUARE of the sequence length. 490-token generations, repeated for
+    n_examples x 4 temperatures, would take hours on a CPU-only runtime.
+    40 tokens is enough text to meaningfully compare with BLEU/chrF/ROUGE-L
+    while keeping total runtime to a few minutes.
 
     Returns a list of dicts: {prefix_ids, prefix_text, reference_ids, reference_text}
     """
@@ -83,7 +94,7 @@ def build_reference_pairs(test_file, tokenizer_path, max_seq_len,
     for i in range(n_examples):
         chunk, _ = dataset[i]
         prefix_ids = chunk[:prefix_tokens].tolist()
-        reference_ids = chunk[prefix_tokens:].tolist()
+        reference_ids = chunk[prefix_tokens:prefix_tokens + continuation_tokens].tolist()
 
         pairs.append({
             "prefix_ids": prefix_ids,
@@ -249,11 +260,17 @@ def write_qualitative_notes_template(samples, report_dir, n_samples=10):
 # ============================================================
 
 def run_generation_quality(project_dir, checkpoint_path=None, device=None,
-                            n_examples=50, prefix_tokens=20):
+                            n_examples=20, prefix_tokens=20, continuation_tokens=40):
     """
     Runs the full generation-quality evaluation at greedy decoding and
     temperatures 0.5, 1.0, 1.5 (as required by the project spec), and
     saves everything to report/hindi_generation_quality.json.
+
+    ⚠️ VIVA: n_examples=20 and continuation_tokens=40 keep total runtime
+    small on a CPU-only runtime — see the comment in build_reference_pairs
+    for why generation length matters so much more than example count. If
+    you have a GPU runtime, both can safely be raised (e.g. n_examples=50,
+    continuation_tokens=100) for a more precise estimate.
     """
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -270,7 +287,8 @@ def run_generation_quality(project_dir, checkpoint_path=None, device=None,
     model = load_model_from_checkpoint(checkpoint_path, device=device)
     pairs, sp = build_reference_pairs(
         test_file, tokenizer_path, model.max_seq_len,
-        prefix_tokens=prefix_tokens, n_examples=n_examples,
+        prefix_tokens=prefix_tokens, continuation_tokens=continuation_tokens,
+        n_examples=n_examples,
     )
     references = [p["reference_text"] for p in pairs]
 

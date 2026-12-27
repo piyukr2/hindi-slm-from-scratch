@@ -39,7 +39,8 @@ from hindi.train.dataset import TextDataset
 
 @torch.no_grad()
 def compute_ppl_and_bpb(model, test_file, tokenizer_path, max_seq_len,
-                         pad_id=0, batch_size=32, device='cuda'):
+                         pad_id=0, batch_size=32, device='cuda',
+                         max_eval_tokens=2_000_000):
     """
     Single pass over the test set that computes both PPL and BPB together
     (they come from the same summed cross-entropy, just normalized
@@ -52,8 +53,20 @@ def compute_ppl_and_bpb(model, test_file, tokenizer_path, max_seq_len,
     Summing total nats and total token COUNTS separately, then dividing
     once at the end, is the correct way to aggregate loss across batches
     of different sizes.
+
+    ⚠️ VIVA: max_eval_tokens caps how much of test.txt we actually run the
+    model over. The full test split is ~26M tokens — a full forward pass
+    over all of it (attention cost grows with sequence length) is very
+    slow on a CPU-only runtime. prepare_data.py shuffles lines with a
+    fixed seed BEFORE splitting into train/val/test, so the first N
+    tokens of test.txt are already a random, representative sample of the
+    whole test distribution — we don't lose anything systematic by
+    capping here, just statistical precision (negligible at ~2M tokens).
+    TextDataset's own max_tokens argument does the capping while reading,
+    so we never tokenize the part of the file we're skipping either.
     """
-    dataset = TextDataset(test_file, tokenizer_path, max_seq_len)
+    dataset = TextDataset(test_file, tokenizer_path, max_seq_len,
+                           max_tokens=max_eval_tokens)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
 
     model.eval()
@@ -111,10 +124,18 @@ def compute_ppl_and_bpb(model, test_file, tokenizer_path, max_seq_len,
     }
 
 
-def run_metrics(project_dir, checkpoint_path=None, device=None, save_json=True):
+def run_metrics(project_dir, checkpoint_path=None, device=None, save_json=True,
+                max_eval_tokens=2_000_000):
     """
     Convenience entry point: loads the best checkpoint and reports
     PPL / BPB on hindi/data/test.txt.
+
+    Args:
+        max_eval_tokens: how much of test.txt to actually evaluate on
+            (default 2M tokens — a random, representative sample; see the
+            comment in compute_ppl_and_bpb for why this is safe). Pass
+            None to evaluate the FULL test set (~26M tokens) — much more
+            precise, but can take a long time on a CPU-only runtime.
     """
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -130,9 +151,11 @@ def run_metrics(project_dir, checkpoint_path=None, device=None, save_json=True):
     model = load_model_from_checkpoint(checkpoint_path, device=device)
     max_seq_len = model.max_seq_len
 
-    print(f"\nEvaluating on {test_file} ...")
+    print(f"\nEvaluating on {test_file} "
+          f"({'full test set' if max_eval_tokens is None else f'first {max_eval_tokens:,} tokens'}) ...")
     results = compute_ppl_and_bpb(
-        model, test_file, tokenizer_path, max_seq_len, device=device
+        model, test_file, tokenizer_path, max_seq_len, device=device,
+        max_eval_tokens=max_eval_tokens,
     )
 
     print("\n" + "=" * 60)
