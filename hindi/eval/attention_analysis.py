@@ -16,7 +16,11 @@ HOW:  1. Run the model on a few example Hindi sentences (forward pass only,
       4. Mean attention distance: on average, how far back (in tokens)
          each head looks — low = local/positional head, high = long-range.
 
-REQUIRES: matplotlib, seaborn (both preinstalled on Colab).
+REQUIRES: matplotlib, seaborn (both preinstalled on Colab), AND a font that
+          actually has Devanagari glyphs — matplotlib's default font does
+          not, so Hindi text would otherwise render as empty boxes ("tofu").
+          Install one once per Colab session, BEFORE running this file:
+              !apt-get -qq install -y fonts-noto-core > /dev/null
 
 HOW TO RUN (on Colab):
     import sys; sys.path.insert(0, PROJECT_DIR)
@@ -27,16 +31,63 @@ HOW TO RUN (on Colab):
 import os
 import sys
 import json
+import glob
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
 import seaborn as sns
 import sentencepiece as spm
 
 from hindi.eval.generate import load_model_from_checkpoint
+
+
+# ============================================================
+#  DEVANAGARI FONT SETUP
+# ============================================================
+
+def setup_devanagari_font():
+    """
+    Find an installed font that supports Devanagari script and tell
+    matplotlib to use it for all text, so Hindi tokens render correctly
+    on the heatmap axes instead of as empty boxes.
+
+    ⚠️ VIVA: We register the font file directly with
+    matplotlib.font_manager.addfont() instead of just setting
+    plt.rcParams['font.family'] to a name. Why? Matplotlib builds its list
+    of known fonts ONCE, the first time it's imported in a process. A font
+    installed by apt AFTER that (e.g. in the same Colab session) won't be
+    in that list yet unless we explicitly add it — addfont() does this
+    without needing to restart Python.
+    """
+    search_patterns = [
+        "/usr/share/fonts/**/NotoSansDevanagari*.ttf",
+        "/usr/share/fonts/**/Lohit-Devanagari*.ttf",
+        "/usr/share/fonts/**/Mangal*.ttf",
+        "/usr/share/fonts/**/FreeSans*.ttf",  # FreeSans covers Devanagari too
+    ]
+
+    found_path = None
+    for pattern in search_patterns:
+        matches = glob.glob(pattern, recursive=True)
+        if matches:
+            found_path = matches[0]
+            break
+
+    if found_path is None:
+        print("WARNING: no Devanagari-capable font found on this system — "
+              "Hindi text in heatmaps will render as empty boxes.\n"
+              "Fix: on Colab, run `!apt-get -qq install -y fonts-noto-core` "
+              "in a cell, then re-run this function (no restart needed).")
+        return
+
+    fm.fontManager.addfont(found_path)
+    font_name = fm.FontProperties(fname=found_path).get_name()
+    plt.rcParams['font.family'] = font_name
+    print(f"Using Devanagari font: {font_name} ({found_path})")
 
 
 # ============================================================
@@ -171,6 +222,8 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
     attention distance (every layer, every head) on a few example Hindi
     sentences, and saves everything under report/.
     """
+    setup_devanagari_font()
+
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
 

@@ -189,6 +189,7 @@ metrics = run_metrics(PROJECT_DIR)
 
 """
 !pip install -q sacrebleu rouge-score
+!apt-get -qq install -y fonts-noto-core > /dev/null
 
 import sys
 sys.path.insert(0, PROJECT_DIR)
