@@ -31,7 +31,6 @@ HOW TO RUN (on Colab):
 import os
 import sys
 import json
-import glob
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
@@ -49,30 +48,64 @@ from hindi.eval.generate import load_model_from_checkpoint
 #  DEVANAGARI FONT SETUP
 # ============================================================
 
+def list_available_fonts(keyword=None):
+    """
+    Diagnostic helper: prints every .ttf/.otf file matplotlib can actually
+    find on this system (optionally filtered to names containing
+    `keyword`). Call this directly if setup_devanagari_font() keeps
+    failing, to see what font files really exist on the runtime, instead
+    of guessing.
+
+    ⚠️ VIVA: fm.findSystemFonts() walks the OS's font directories LIVE,
+    every time it's called — unlike fm.fontManager.ttflist (matplotlib's
+    cached list, built once at import time), so it always reflects fonts
+    installed by apt earlier in the same session, no restart required.
+    """
+    all_fonts = fm.findSystemFonts(fontext='ttf') + fm.findSystemFonts(fontext='otf')
+    if keyword:
+        all_fonts = [p for p in all_fonts if keyword.lower() in os.path.basename(p).lower()]
+    for p in sorted(set(all_fonts)):
+        print(p)
+    print(f"\n{len(set(all_fonts))} font file(s) found"
+          + (f" matching '{keyword}'" if keyword else ""))
+    return sorted(set(all_fonts))
+
+
 def setup_devanagari_font():
     """
-    Find an installed font that supports Devanagari script and tell
-    matplotlib to use it for all text, so Hindi tokens render correctly
-    on the heatmap axes instead of as empty boxes.
+    Find an installed font that supports Devanagari script and return a
+    matplotlib FontProperties object for it, to use ONLY on the Hindi
+    tick labels in our heatmaps.
 
-    ⚠️ VIVA: We register the font file directly with
-    matplotlib.font_manager.addfont() instead of just setting
-    plt.rcParams['font.family'] to a name. Why? Matplotlib builds its list
-    of known fonts ONCE, the first time it's imported in a process. A font
-    installed by apt AFTER that (e.g. in the same Colab session) won't be
-    in that list yet unless we explicitly add it — addfont() does this
-    without needing to restart Python.
+    ⚠️ VIVA: We deliberately do NOT set plt.rcParams['font.family'] to this
+    font globally. That would make EVERYTHING use it, including the plain
+    English title/axis labels — and punctuation characters like an em-dash
+    (—) are often missing from a script-specific font like Noto Sans
+    Devanagari, which can blank out or mis-render text that isn't even
+    Devanagari. Instead we return a FontProperties object that callers
+    pass explicitly only to the tick labels that actually contain Hindi
+    text (see plot_attention_heatmap), leaving titles/labels on
+    matplotlib's normal default font.
+
+    ⚠️ VIVA: We search with fm.findSystemFonts() (matplotlib's OWN live
+    filesystem scan) instead of guessing exact file paths with glob — a
+    package's actual filenames/directories can differ from what you'd
+    expect, so asking matplotlib directly is far more reliable. We then
+    register the match with matplotlib.font_manager.addfont(), because
+    matplotlib's cached FONT LIST (fm.fontManager.ttflist, as opposed to
+    findSystemFonts' live scan) is normally built once at import time — a
+    font installed by apt afterward won't be usable for rendering until we
+    explicitly add it with addfont().
     """
-    search_patterns = [
-        "/usr/share/fonts/**/NotoSansDevanagari*.ttf",
-        "/usr/share/fonts/**/Lohit-Devanagari*.ttf",
-        "/usr/share/fonts/**/Mangal*.ttf",
-        "/usr/share/fonts/**/FreeSans*.ttf",  # FreeSans covers Devanagari too
-    ]
+    # Keywords are checked against the font FILENAME. "sansdevanagari"
+    # before the generic "devanagari" so we prefer the Sans variant over
+    # Serif when both are installed (purely cosmetic — both render fine).
+    keywords = ["sansdevanagari", "devanagari", "lohit", "mangal", "freesans"]
 
+    all_fonts = fm.findSystemFonts(fontext='ttf') + fm.findSystemFonts(fontext='otf')
     found_path = None
-    for pattern in search_patterns:
-        matches = glob.glob(pattern, recursive=True)
+    for kw in keywords:
+        matches = [p for p in all_fonts if kw in os.path.basename(p).lower().replace(' ', '')]
         if matches:
             found_path = matches[0]
             break
@@ -81,13 +114,17 @@ def setup_devanagari_font():
         print("WARNING: no Devanagari-capable font found on this system — "
               "Hindi text in heatmaps will render as empty boxes.\n"
               "Fix: on Colab, run `!apt-get -qq install -y fonts-noto-core` "
-              "in a cell, then re-run this function (no restart needed).")
-        return
+              "in a cell, then call setup_devanagari_font() again (no "
+              "restart needed — findSystemFonts() rescans the filesystem "
+              "live). If it STILL fails after that, call "
+              "list_available_fonts() and check whether ANY Devanagari "
+              "font is actually present under a name these keywords miss.")
+        return None
 
     fm.fontManager.addfont(found_path)
-    font_name = fm.FontProperties(fname=found_path).get_name()
-    plt.rcParams['font.family'] = font_name
-    print(f"Using Devanagari font: {font_name} ({found_path})")
+    font_prop = fm.FontProperties(fname=found_path)
+    print(f"Using Devanagari font: {font_prop.get_name()} ({found_path})")
+    return font_prop
 
 
 # ============================================================
@@ -121,7 +158,8 @@ def get_attention_for_sentence(model, sp, sentence, device):
 #  HEATMAPS
 # ============================================================
 
-def plot_attention_heatmap(attn_weights_layer, tokens, layer_idx, head_idx, save_path):
+def plot_attention_heatmap(attn_weights_layer, tokens, layer_idx, head_idx,
+                            save_path, devanagari_font=None):
     """
     Plot one head's query-vs-key attention weights as a heatmap.
 
@@ -130,6 +168,9 @@ def plot_attention_heatmap(attn_weights_layer, tokens, layer_idx, head_idx, save
         tokens: list of subword strings, length seq_len (axis labels)
         layer_idx, head_idx: only used for the plot title / filename
         save_path: where to save the PNG
+        devanagari_font: FontProperties from setup_devanagari_font(), or
+            None. Applied ONLY to the tick labels (the actual Hindi
+            tokens) — title/axis labels stay on matplotlib's default font.
     """
     # (1, n_heads, seq, seq) -> this head's (seq, seq) matrix
     weights = attn_weights_layer[0, head_idx].cpu().numpy()
@@ -142,9 +183,17 @@ def plot_attention_heatmap(attn_weights_layer, tokens, layer_idx, head_idx, save
         cmap="viridis",
         cbar_kws={"label": "Attention weight"},  # ⚠️ spec requires a legend
     )
-    ax.set_title(f"Layer {layer_idx}, Head {head_idx} — Attention Weights")
+    # ⚠️ Plain ASCII hyphen, not an em-dash: a Devanagari-focused font can
+    # be missing "fancy" punctuation glyphs, even though this text is in
+    # the default font anyway (kept simple so it never depends on that).
+    ax.set_title(f"Layer {layer_idx}, Head {head_idx} - Attention Weights")
     ax.set_xlabel("Key position (attended TO)")
     ax.set_ylabel("Query position (attending FROM)")
+
+    if devanagari_font is not None:
+        ax.set_xticklabels(ax.get_xticklabels(), fontproperties=devanagari_font)
+        ax.set_yticklabels(ax.get_yticklabels(), fontproperties=devanagari_font)
+
     plt.xticks(rotation=90, fontsize=7)
     plt.yticks(rotation=0, fontsize=7)
     plt.tight_layout()
@@ -222,7 +271,7 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
     attention distance (every layer, every head) on a few example Hindi
     sentences, and saves everything under report/.
     """
-    setup_devanagari_font()
+    devanagari_font = setup_devanagari_font()
 
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -270,7 +319,8 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
                     save_path = os.path.join(
                         heatmap_dir, f"layer{layer_idx}_head{head_idx}.png"
                     )
-                    plot_attention_heatmap(layer_weights, tokens, layer_idx, head_idx, save_path)
+                    plot_attention_heatmap(layer_weights, tokens, layer_idx, head_idx,
+                                            save_path, devanagari_font=devanagari_font)
 
         # --- Entropy & mean attention distance: every layer, this sentence ---
         entropy_this_sentence = np.stack([
