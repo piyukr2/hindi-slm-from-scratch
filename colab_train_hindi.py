@@ -181,3 +181,33 @@ from hindi.eval.metrics import run_metrics
 
 metrics = run_metrics(PROJECT_DIR)
 """
+
+
+# ===== CELL 9: Generation Quality (BLEU / chrF / ROUGE-L / diversity) =====
+# Uses hindi/eval/generation_quality.py — install the two extra packages
+# first (sacrebleu, rouge-score are not preinstalled on Colab).
+
+"""
+!pip install -q sacrebleu rouge-score
+
+import sys
+sys.path.insert(0, PROJECT_DIR)
+
+from hindi.eval.generation_quality import run_generation_quality
+
+gen_quality_results = run_generation_quality(PROJECT_DIR)
+"""
+
+
+# ===== CELL 10: Attention Analysis (heatmaps, entropy, mean distance) =====
+# Uses hindi/eval/attention_analysis.py — matplotlib/seaborn are already
+# preinstalled on Colab, no extra pip install needed.
+
+"""
+import sys
+sys.path.insert(0, PROJECT_DIR)
+
+from hindi.eval.attention_analysis import run_attention_analysis
+
+attn_summary = run_attention_analysis(PROJECT_DIR)
+"""

@@ -2,3 +2,8 @@ requests
 beautifulsoup4
 sentencepiece
 datasets
+torch
+matplotlib
+seaborn
+sacrebleu
+rouge-score
