@@ -11,7 +11,7 @@ HOW:  Standard PyTorch training loop with:
       - Training loss logging
 
 DESIGNED FOR GOOGLE COLAB PRO:
-  - Checkpoints save every 5000 steps (auto-resume on reconnect)
+  - Checkpoints save every 1000 steps (auto-resume on reconnect)
   - Mixed precision (float16) for faster training on T4/A100 GPUs
   - Memory-efficient: data loaded in chunks, not all at once
   - Progress printed every 100 steps (shows up in Colab output)

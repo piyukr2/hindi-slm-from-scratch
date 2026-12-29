@@ -3,7 +3,8 @@ WHAT: A single Transformer block — the repeating unit we stack N times.
 WHY:  Each block adds one round of "gather context" (attention) then
       "process context" (feed-forward). Stacking multiple blocks lets
       the model build increasingly complex understanding.
-HOW:  Pre-Norm architecture:
+HOW:  "Pre-Norm": LayerNorm runs BEFORE each sub-layer, on a COPY of x —
+      the original x is added back afterward, unnormalized (residual):
         output = x + Attention(LayerNorm(x))
         output = output + FeedForward(LayerNorm(output))
 
@@ -12,12 +13,21 @@ TENSOR SHAPES:
   The shape never changes — blocks are stackable like LEGO bricks.
 
 ⚠️ VIVA: Why "pre-norm" instead of "post-norm"?
-  Pre-norm:  output = x + Attention(LayerNorm(x))     ← we use this
-  Post-norm: output = LayerNorm(x + Attention(x))
-  Pre-norm is more stable for deep networks because the residual path
-  (the x + ... part) is clean — gradients flow through without being
-  distorted by normalization. The original Transformer paper used post-norm,
-  but GPT-2 and most modern models use pre-norm.
+  - Pre-norm: normalize the input embedding "x" FIRST, then run Attention on it; add the original,
+  un-normalized x back afterward (the residual path stays "clean").
+  - Post-norm: run Attention on the raw input embedding "x" first; add the residual, THEN normalize
+  the combined result.
+  
+  -Pre-norm:  output = x + Attention(LayerNorm(x))     ← we use this
+   Post-norm: output = LayerNorm(x + Attention(x))
+  
+  -Pre-Norm trains more easily when stacking many Transformer blocks (like in this project where we have 8 transformer blocks).
+    Reason: In Pre-Norm, LayerNorm is applied *before* Attention and FFN, not after the residual addition. 
+    This allows the original input `x` to travel directly through the residual connections using simple addition (+), without passing through LayerNorm at every block. 
+    During backpropagation, these direct residual paths also provide a highway for gradients to flow backwards, making training more stable and easier.
+    In Post-Norm, LayerNorm is applied after every residual addition. 
+    Consequently, both the forward information and backward gradients pass through repeated normalization operations across blocks, which can make training deeper networks more difficult and less stable.
+    The original Transformer paper used Post-Norm, whereas GPT-2 and many modern LLMs use Pre-Norm because it generally makes deep Transformer training easier.
 """
 
 import torch

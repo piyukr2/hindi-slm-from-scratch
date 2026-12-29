@@ -37,6 +37,18 @@ class FeedForward(nn.Module):
         # First linear: expand from d_model to d_ff (e.g. 512 → 2048)
         # This "expands" the representation into a higher-dimensional space
         # where the model has more room to learn complex patterns.
+        #
+        # ⚠️ VIVA: there really are 2 separate learned matrices here — one to
+        # EXPAND, one to SHRINK. Unlike W_Q/W_K/W_V in attention.py (which stay
+        # SQUARE, d_model→d_model, with no real size change), these two FFN
+        # matrices genuinely change the vector's width via real matrix multiplies:
+        #   linear1: (d_model, d_ff) weight  → expands d_model → d_ff
+        #   linear2: (d_ff, d_model) weight  → shrinks d_ff → back to d_model
+        # This is real dimension change done by learned weights — not a reshape.
+        # Also, this happens independently for EVERY token position (that's what
+        # "position-wise" means) — no mixing of information across tokens here;
+        # that's attention's job. The FFN just gives each token more "room to
+        # think" in the wide d_ff space before compressing back to d_model.
         self.linear1 = nn.Linear(d_model, d_ff)
 
         # GELU activation — the non-linearity

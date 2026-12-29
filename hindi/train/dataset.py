@@ -13,8 +13,74 @@ HOW:  1. Load the text file
 TENSOR SHAPES:
   One example: (max_seq_len,) = (512,) — a 1D array of token IDs
   One batch:   (batch_size, max_seq_len) = (32, 512)
-  For language modeling, input = chunk, target = same chunk
-  (the model internally shifts: predicts token[t+1] from token[t])
+
+UNDERSTANDING "input = target = same chunk" — FROM SCRATCH:
+
+  First, what is the model actually trying to learn?
+  A language model's ONE job is: "given the words so far, guess the next
+  word." So if the real sentence is "5, 12, 7, 9" (just imagine these are
+  words, written as numbers = token IDs), the model should learn:
+      after seeing "5"        → guess "12"
+      after seeing "5, 12"    → guess "7"
+      after seeing "5, 12, 7" → guess "9"
+
+  To TEACH the model this, for every position we need two things:
+      (a) what the model saw so far   → this is the INPUT
+      (b) what the correct next word actually was → this is the TARGET
+
+  Now here's the key insight: look at the list above again.
+      INPUT side (what's seen):    5,  12,  7
+      TARGET side (the next word):     12,  7,  9
+
+  Notice both lists are made of the SAME 4 numbers [5, 12, 7, 9] — the
+  target list is simply the input list "slid over by one position".
+  Nothing new is invented; target is just input, shifted.
+
+  So this file only needs to hand the model ONE array, [5, 12, 7, 9],
+  TWICE — once to be used as "input", once to be used as "target":
+      input  = [5, 12, 7, 9]
+      target = [5, 12, 7, 9]
+  At this point they are IDENTICAL on purpose — the shifting (sliding by
+  one position) has not happened yet. This file's only job is to produce
+  chunks of raw token IDs; it does not need to know anything about
+  "predict the next token" — that is the model's concern, not the
+  dataset's.
+
+  WHERE does the actual shifting happen, then?
+  Inside TransformerLM.forward(), in transformer.py, AFTER the model has
+  already produced a prediction (called a "logit") for every position in
+  the input. At that point, the code lines up predictions against the
+  correct next tokens by shifting the two arrays past each other by one
+  position:
+      shift_logits  = logits[:, :-1, :]   # drop the prediction made at the LAST position (nothing comes after it to check against)
+      shift_targets = targets[:, 1:]      # drop the FIRST token (it was never predicted — it's the given starting point)
+
+  Visually, for our example [5, 12, 7, 9]:
+
+      position:              pos0   pos1   pos2   pos3
+      token at that position:  5     12      7      9
+
+      model's prediction MADE while reading each position (logits):
+                              pred   pred   pred   pred
+                              for    for    for    for
+                              pos0   pos1   pos2   pos3
+      (dropping the LAST one, shift_logits keeps predictions from pos0,pos1,pos2)
+
+      the ACTUAL next tokens, i.e. targets shifted left by one (shift_targets):
+                              12      7      9
+      (dropping the FIRST one — token at pos0 can't be "predicted", it's the start)
+
+  Lined up together, shift_logits vs shift_targets ask exactly:
+      "after seeing token at pos0 (=5),       did you correctly predict 12?"
+      "after seeing tokens at pos0,pos1 (=5,12), did you correctly predict 7?"
+      "after seeing tokens at pos0..pos2 (=5,12,7), did you correctly predict 9?"
+
+  WHY not just shift the arrays here in the dataset instead?
+  We could — but keeping this file simple ("just hand out chunks of raw
+  token IDs, input and target identical") means the one tricky step — the
+  shifting — lives in exactly ONE place in the whole codebase (inside the
+  model's forward() method), instead of being repeated and possibly done
+  inconsistently in every file that happens to load data.
 """
 
 import torch
@@ -164,6 +230,37 @@ class TextDataset(Dataset):
         return chunk, chunk  # (input_ids, targets) — both are the same chunk
 
 
+# ⚠️ VIVA: What does DataLoader actually do, and what gets shuffled?
+#
+# TextDataset only knows how to produce ONE chunk at a time (one (512,)
+# array of token IDs). But the model needs BATCHES: (32, 512) — 32 chunks
+# stacked together, fed through the model at once, for GPU efficiency.
+# DataLoader is PyTorch's wrapper that does this stacking automatically,
+# and gives us 3 things:
+#   1. Batching  — groups individual chunks into batches of batch_size=32.
+#   2. Shuffling — randomizes the ORDER chunks are drawn in, every epoch
+#      (train only — see below).
+#   3. Parallel loading — num_workers background processes prepare the
+#      NEXT batch while the GPU is still busy training on the CURRENT
+#      one, so the GPU doesn't sit idle waiting for data.
+#
+# What exactly gets shuffled? Only WHICH CHUNK COMES FIRST/SECOND/THIRD
+# in a given epoch — e.g. chunks [C1, C2, C3, ..., C_N] in file order might
+# get fed to the model as [C37, C4, C912, ...] in epoch 1, and a different
+# random order again in epoch 2. It does NOT shuffle the tokens INSIDE a
+# chunk — each chunk's internal word order stays intact (shuffling words
+# inside a sentence would destroy the language structure we want the
+# model to learn). Validation uses shuffle=False — order doesn't matter
+# when you're only measuring loss, not learning from it.
+#
+# Why shuffle at all? Without it, the model always sees chunks in the
+# exact same sequence, batch after batch, epoch after epoch. That risks:
+#   1. The model latching onto FILE ORDER as a shortcut (e.g. "what
+#      usually follows this chunk in the file") instead of learning
+#      genuine language patterns that generalize to new text.
+#   2. Uneven training — every epoch would present batches with the
+#      exact same content mix, instead of a different random mix each
+#      time, giving a more well-rounded training signal.
 def create_dataloaders(data_dir, tokenizer_path, config, max_tokens=None):
     """
     Create train and validation DataLoaders.

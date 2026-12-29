@@ -18,10 +18,44 @@ class ModelConfig:
       - Position embeddings: max_seq_len × d_model
       - Per transformer block:
           - Attention: 4 × (d_model × d_model) = 4 × d_model²
-            (Q, K, V projections + output projection)
+            (the 4 learned weight matrices W_Q, W_K, W_V, W_O in attention.py —
+             each one is a Linear(d_model, d_model), so each has d_model×d_model
+             parameters. These are fixed after training; Q, K, V themselves are
+             NOT parameters — they're computed fresh from W_Q/W_K/W_V every
+             forward pass and are not counted here.
+
+             ⚠️ VIVA: common confusion — these matrices are SQUARE (d_model×d_model),
+             they do NOT shrink each token down to the per-head size d_k. Q=W_Q(x)
+             is still d_model numbers wide. The split into n_heads pieces of d_k
+             each happens AFTERWARDS, via reshaping (.view() in attention.py) — pure relabeling
+             of the existing d_model numbers into n_heads groups, with no extra
+             weights or parameters. So W_Q/W_K/W_V's job isn't dimension reduction;
+             it's learning 3 different useful transformations of the same input
+             (query/key/value roles). See attention.py for the full walkthrough.)
           - Feed-forward: 2 × (d_model × d_ff) + 2 × d_model (biases)
+            (2 learned weight matrices in feed_forward.py — linear1: (d_model, d_ff)
+             EXPANDS each token's vector d_model → d_ff; linear2: (d_ff, d_model)
+             SHRINKS it back d_ff → d_model. Unlike W_Q/W_K/W_V above, which stay
+             SQUARE and never really change size, these two matrices genuinely
+             change the vector's width via real matrix multiplies, not a reshape.
+             This expand → activate (GELU) → shrink happens independently for
+             every token position ("position-wise") — no mixing across tokens,
+             that's attention's job. Exact bias total is d_ff + d_model, not
+             2×d_model — the "2×d_model" here is a simplification, tiny either
+             way next to the 2×d_model×d_ff weight term.)
           - LayerNorm: 2 × (2 × d_model) = 4 × d_model
       - Final LayerNorm: 2 × d_model
+        (self.final_norm in transformer.py — a SEPARATE, single LayerNorm, created
+         and applied only ONCE for the whole model: AFTER all 8 transformer blocks
+         have run, right before the output head. NOT one of the 16 LayerNorms that
+         live inside the 8 blocks (2 per block × 8 = 16) — those are counted
+         separately above. 17 LayerNorms total in the whole model.
+
+         Purpose, in brief: after 8 blocks of residual additions, the numbers in
+         each token's vector can drift to very different scales. This final
+         LayerNorm re-normalizes everything to a consistent scale one last time,
+         so the output head receives clean, stable input instead of
+         arbitrarily large or small numbers.)
       - Output head: d_model × vocab_size (tied with token embeddings)
 
     With the values below:

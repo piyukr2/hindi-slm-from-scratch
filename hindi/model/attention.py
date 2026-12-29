@@ -9,7 +9,7 @@ TENSOR SHAPES (know these for your viva):
   Input x:         (batch, seq_len, d_model)    e.g. (32, 512, 512)
   Q, K, V:         (batch, seq_len, d_model)         (32, 512, 512)
   After splitting: (batch, n_heads, seq_len, d_k)    (32, 8, 512, 64)
-  Attn scores:     (batch, n_heads, seq_len, seq_len) (32, 8, 512, 512)
+  Attn scores:     (batch, n_heads, seq_len, seq_len) (32, 8, 512, 512) # IMP: Note that the last dimension is seq_len, not d_k. because it has one score(weight) for each token in the sequence.   
   Output:          (batch, seq_len, d_model)          (32, 512, 512)
 """
 
@@ -48,6 +48,26 @@ class MultiHeadAttention(nn.Module):
         # W_K: "What do I contain?" — creates the searchable key
         # W_V: "What information do I carry?" — creates the actual content
         # W_O: Combines all heads back together
+        #
+        # ⚠️ VIVA: common confusion — "don't W_Q/W_K/W_V shrink each token down
+        # to the per-head size (d_k), since that's what each head ends up using?"
+        # No. W_Q/W_K/W_V are SQUARE (d_model, d_model) — they map a d_model-sized
+        # vector to ANOTHER d_model-sized vector, with no shrinking at all. e.g.
+        # with d_model=384, n_heads=6: Q = W_Q(x) is still 384 numbers wide.
+        #
+        # The shrink to d_k = d_model/n_heads happens ONE STEP LATER, in forward(),
+        # via .view() — which just reshapes those 384 numbers into 6 groups of 64.
+        # That's pure slicing/relabeling, not a matrix multiply: no weights, no
+        # learning, no new parameters. Head 1 gets numbers [0:64], head 2 gets
+        # [64:128], etc. — the same 384 numbers W_Q already produced, just grouped.
+        #
+        # So W_Q/W_K/W_V's real job is NOT dimension reduction — it's learning 3
+        # different useful transformations of the same input (the "query role",
+        # "key role", "value role"). Splitting into heads afterward is a separate,
+        # weight-free step that lets several smaller attention computations run
+        # in parallel. Proof dimension-reduction isn't the point: W_O immediately
+        # projects the concatenated heads (back to d_model) right after, via
+        # another (d_model, d_model) matrix — so the width never shrinks overall.
         self.W_Q = nn.Linear(d_model, d_model)
         self.W_K = nn.Linear(d_model, d_model)
         self.W_V = nn.Linear(d_model, d_model)
@@ -83,9 +103,26 @@ class MultiHeadAttention(nn.Module):
         # Then transpose to (batch, n_heads, seq_len, d_k)
         #
         # ⚠️ VIVA: Why reshape then transpose?
-        # We want each head to process its own d_k-dimensional slice independently.
-        # The transpose puts n_heads in dim 1 so PyTorch's batched matmul works
-        # across all heads simultaneously.
+        #
+        # This reshape is what actually SHRINKS each token's embedding down
+        # to the size each attention head works with. Q/K/V currently have
+        # the FULL d_model width (e.g. 384) — no head has touched them yet.
+        # We cut that d_model-wide vector into n_heads equal pieces, so each
+        # head ends up with its own smaller, d_k-dimensional (e.g. 64) slice
+        # of the same token's embedding, and processes that slice completely
+        # independently of the other heads (its own attention scores, its own
+        # softmax, its own weighted sum over V — see steps 3-6 below).
+        #
+        # This slicing is reversed later, in STEP 7 (concatenation): once
+        # every head finishes its own d_k-sized computation, their outputs
+        # are concatenated back together, restoring the token embedding to
+        # its original full d_model size before the output projection W_O.
+        #
+        # The .transpose(1, 2) itself is just bookkeeping for PyTorch, not
+        # part of the size reduction: it moves n_heads into dimension 1 so
+        # torch.matmul treats (batch, n_heads) together as a "batch of
+        # batches", letting all n_heads run their attention math in one
+        # single batched matrix multiply instead of a slow Python loop.
         Q = Q.view(batch_size, seq_len, self.n_heads, self.d_k).transpose(1, 2)
         K = K.view(batch_size, seq_len, self.n_heads, self.d_k).transpose(1, 2)
         V = V.view(batch_size, seq_len, self.n_heads, self.d_k).transpose(1, 2)
