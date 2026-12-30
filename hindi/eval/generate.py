@@ -64,13 +64,19 @@ def load_model_from_checkpoint(checkpoint_path, device='cuda'):
 
 
 def generate_samples(model, sp, prompts, device='cuda',
-                      max_new_tokens=60, temperatures=(0.0, 0.5, 1.0, 1.5)):
+                      max_new_tokens=60, temperatures=(0.0, 0.5, 1.0, 1.5),
+                      repetition_penalty=1.0):
     """
     For each prompt, generate a continuation at each temperature.
 
     ⚠️ VIVA: temperature=0.0 is handled specially inside model.generate()
     as greedy decoding (argmax) — no sampling randomness at all. The project
     spec (Phase 2) asks for greedy plus temperatures 0.5 / 1.0 / 1.5.
+
+    repetition_penalty defaults to 1.0 (no effect), so existing Phase 2
+    eval results stay reproducible. Pass e.g. 1.3 to see greedy decoding
+    without its usual repeat-the-same-phrase looping — see the penalty
+    explanation in TransformerLM.generate().
 
     Returns a list of dicts: {prompt, temperature, text}
     """
@@ -85,7 +91,8 @@ def generate_samples(model, sp, prompts, device='cuda',
 
         for temp in temperatures:
             output = model.generate(
-                input_tensor, max_new_tokens=max_new_tokens, temperature=temp
+                input_tensor, max_new_tokens=max_new_tokens, temperature=temp,
+                repetition_penalty=repetition_penalty,
             )
             text = sp.decode(output[0].tolist())
             label = "greedy" if temp == 0.0 else f"temp={temp}"
@@ -100,10 +107,15 @@ def generate_samples(model, sp, prompts, device='cuda',
     return results
 
 
-def run_generation(project_dir, checkpoint_path=None, device=None):
+def run_generation(project_dir, checkpoint_path=None, device=None,
+                    repetition_penalty=1.0):
     """
     Convenience entry point: loads the best checkpoint + tokenizer and
     generates from a fixed set of Hindi prompts.
+
+    repetition_penalty defaults to 1.0 (no effect — matches the already-
+    saved Phase 2 report). Pass e.g. 1.3 to try greedy decoding with the
+    repeat-the-same-phrase loop suppressed.
     """
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -136,7 +148,8 @@ def run_generation(project_dir, checkpoint_path=None, device=None):
         "शिक्षा का महत्व",
     ]
 
-    results = generate_samples(model, sp, prompts, device=device)
+    results = generate_samples(model, sp, prompts, device=device,
+                                repetition_penalty=repetition_penalty)
     return results
 
 

@@ -212,7 +212,8 @@ class TransformerLM(nn.Module):
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
 
     @torch.no_grad()
-    def generate(self, input_ids, max_new_tokens=50, temperature=1.0):
+    def generate(self, input_ids, max_new_tokens=50, temperature=1.0,
+                 repetition_penalty=1.0):
         """
         Generate text autoregressively (one token at a time).
 
@@ -230,6 +231,14 @@ class TransformerLM(nn.Module):
                 0.0 = greedy (always pick most likely)
                 1.0 = sample from full distribution
                 >1.0 = more random / creative
+            repetition_penalty: discourages repeating already-generated
+                tokens. 1.0 = no effect (default, original behavior).
+                >1.0 = penalize repeats more strongly (1.2-1.5 is a
+                common range). See the penalty step below for exactly
+                how it's applied, and the docstring on WHY greedy
+                decoding especially needs this: it tends to loop on the
+                same phrase once it starts one, since it always re-picks
+                the single most likely next token.
 
         Returns:
             generated_ids: (1, prompt_len + max_new_tokens)
@@ -264,6 +273,23 @@ class TransformerLM(nn.Module):
             # Take logits at the last position only
             # (batch, vocab_size)
             next_logits = logits[:, -1, :]
+
+            if repetition_penalty != 1.0:
+                # ⚠️ VIVA: Penalize every token that already appears
+                # anywhere in the sequence so far (prompt + generated).
+                # A positive logit gets DIVIDED by the penalty (shrinks
+                # it towards 0 — less attractive); a negative logit gets
+                # MULTIPLIED by the penalty (pushes it further negative —
+                # also less attractive). Either way, already-used tokens
+                # become less likely to be picked again. This is a pure
+                # inference-time trick — no retraining needed — and
+                # directly targets the repeat-the-same-phrase loop that
+                # greedy decoding (temperature=0.0) is prone to.
+                for token_id in set(input_ids[0].tolist()):
+                    if next_logits[0, token_id] > 0:
+                        next_logits[0, token_id] /= repetition_penalty
+                    else:
+                        next_logits[0, token_id] *= repetition_penalty
 
             if temperature == 0.0:
                 # Greedy: pick the most probable token
