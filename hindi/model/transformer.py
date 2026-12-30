@@ -233,6 +233,22 @@ class TransformerLM(nn.Module):
 
         Returns:
             generated_ids: (1, prompt_len + max_new_tokens)
+            This is the ORIGINAL prompt tokens with the newly generated
+            tokens appended after them — not just the new tokens alone.
+            e.g. prompt_len=5, max_new_tokens=3 → shape (1, 8): the first
+            5 values are the prompt you passed in, unchanged; the last 3
+            are the newly generated tokens.
+
+            ⚠️ VIVA: Why is the prompt included in the output, not just the
+            new tokens? The prompt is never thrown away or recomputed — it's
+            kept at the front of input_ids for the WHOLE loop below, because
+            the model needs to re-read it as context at every single step to
+            predict the next token. input_ids just keeps growing via
+            torch.cat each iteration (see below), and whatever that one
+            tensor looks like at the end is exactly what gets returned — no
+            separate "generated-only" tensor is tracked. This is also
+            convenient: callers usually want to decode prompt + continuation
+            together as one readable sentence, not the new part in isolation.
         """
         self.eval()  # Turn off dropout
 
