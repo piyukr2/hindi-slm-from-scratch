@@ -42,6 +42,7 @@ import seaborn as sns
 import sentencepiece as spm
 
 from hindi.eval.generate import load_model_from_checkpoint
+from hindi.finetune.lora import load_lora_checkpoint
 
 
 # ============================================================
@@ -264,41 +265,30 @@ def compute_mean_attention_distance(attn_weights_layer):
 #  MAIN ENTRY POINT
 # ============================================================
 
-def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
-                            sentences=None, early_layer=0, late_layer=None):
+def _analyze_model_attention(model, sp, sentences, report_dir, early_layer,
+                              late_layer, devanagari_font, label):
     """
-    Runs heatmaps (early + late layer, all heads) plus entropy and mean
-    attention distance (every layer, every head) on a few example Hindi
-    sentences, and saves everything under report/.
+    Shared core: runs heatmaps + entropy + mean attention distance for
+    `model` (already loaded — pretrained OR pretrained+LoRA, caller's
+    choice) and saves everything under report_dir, with filenames tagged
+    by `label` ("pretrained" or "finetuned") so the two runs never
+    overwrite each other.
+
+    ⚠️ VIVA: this function doesn't care HOW the model was built — it only
+    needs a TransformerLM (optionally LoRA-wrapped) whose forward() returns
+    attention weights. That's what lets run_attention_analysis() (Phase 2,
+    pretrained) and run_post_finetune_attention_analysis() (Phase 3,
+    finetuned) share every heatmap/entropy/distance computation instead of
+    duplicating it.
     """
-    devanagari_font = setup_devanagari_font()
-
-    if device is None:
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
-
-    if checkpoint_path is None:
-        checkpoint_path = os.path.join(
-            project_dir, 'hindi', 'train', 'checkpoints_full', 'best', 'latest.pt'
-        )
-
-    tokenizer_path = os.path.join(project_dir, 'hindi', 'tokenizer', 'hindi_sp.model')
-    report_dir = os.path.join(project_dir, 'report')
-    heatmap_dir = os.path.join(report_dir, 'attention_heatmaps')
+    heatmap_dir = os.path.join(report_dir, f'attention_heatmaps_{label}')
     os.makedirs(heatmap_dir, exist_ok=True)
 
-    model = load_model_from_checkpoint(checkpoint_path, device=device)
     n_layers = len(model.blocks)
     if late_layer is None:
         late_layer = n_layers - 1
 
-    sp = spm.SentencePieceProcessor()
-    sp.load(tokenizer_path)
-
-    if sentences is None:
-        sentences = [
-            "भारत एक विविधताओं से भरा देश है।",
-            "प्रधानमंत्री ने आज एक नई योजना की घोषणा की।",
-        ]
+    device = next(model.parameters()).device
 
     # ⚠️ VIVA: entropy/distance are averaged over MULTIPLE sentences to get
     # a more stable per-head/per-layer estimate than a single sentence would.
@@ -307,7 +297,7 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
 
     for sent_idx, sentence in enumerate(sentences):
         tokens, all_attn_weights = get_attention_for_sentence(model, sp, sentence, device)
-        print(f"\nSentence {sent_idx + 1}: {sentence}")
+        print(f"\n[{label}] Sentence {sent_idx + 1}: {sentence}")
         print(f"  Tokens ({len(tokens)}): {tokens}")
 
         # --- Heatmaps: only for the FIRST sentence, early + late layer, all heads ---
@@ -338,12 +328,12 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
     mean_distance = np.mean(distance_all_sentences, axis=0)
 
     print(f"\n{'=' * 60}")
-    print("  ATTENTION ENTROPY (nats) — rows=layer, cols=head")
+    print(f"  [{label}] ATTENTION ENTROPY (nats) — rows=layer, cols=head")
     print('=' * 60)
     print(mean_entropy)
 
     print(f"\n{'=' * 60}")
-    print("  MEAN ATTENTION DISTANCE (tokens) — rows=layer, cols=head")
+    print(f"  [{label}] MEAN ATTENTION DISTANCE (tokens) — rows=layer, cols=head")
     print('=' * 60)
     print(mean_distance)
 
@@ -368,17 +358,18 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
                 label=f"Layer {layer_idx}")
     plt.xlabel("Head index")
     plt.ylabel("Mean attention distance (tokens)")
-    plt.title("Mean Attention Distance per Head and Layer")
+    plt.title(f"Mean Attention Distance per Head and Layer ({label})")
     plt.xticks(x + width * n_layers / 2, [str(h) for h in range(n_heads)])
     plt.legend(fontsize=7, ncol=2)
     plt.tight_layout()
-    distance_plot_path = os.path.join(report_dir, "hindi_attention_distance.png")
+    distance_plot_path = os.path.join(report_dir, f"hindi_attention_distance_{label}.png")
     plt.savefig(distance_plot_path, dpi=150)
     plt.close()
     print(f"\nSaved mean-attention-distance plot to {distance_plot_path}")
 
     # Save raw numbers for the report
     summary = {
+        "label": label,
         "n_layers": n_layers,
         "n_heads": int(mean_distance.shape[1]),
         "early_layer": early_layer,
@@ -386,12 +377,181 @@ def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
         "mean_entropy_by_layer_head": mean_entropy.tolist(),
         "mean_distance_by_layer_head": mean_distance.tolist(),
     }
-    summary_path = os.path.join(report_dir, "hindi_attention_summary.json")
+    summary_path = os.path.join(report_dir, f"hindi_attention_summary_{label}.json")
     with open(summary_path, 'w') as f:
         json.dump(summary, f, indent=2)
     print(f"Saved attention summary to {summary_path}")
 
     return summary
+
+
+def run_attention_analysis(project_dir, checkpoint_path=None, device=None,
+                            sentences=None, early_layer=0, late_layer=None):
+    """
+    Phase 2 (pretrained model): heatmaps (early + late layer, all heads)
+    plus entropy and mean attention distance (every layer, every head) on
+    a few example Hindi sentences, saved under report/ tagged "pretrained".
+    """
+    devanagari_font = setup_devanagari_font()
+
+    if device is None:
+        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+    if checkpoint_path is None:
+        checkpoint_path = os.path.join(
+            project_dir, 'hindi', 'train', 'checkpoints_full', 'best', 'latest.pt'
+        )
+
+    tokenizer_path = os.path.join(project_dir, 'hindi', 'tokenizer', 'hindi_sp.model')
+    report_dir = os.path.join(project_dir, 'report')
+
+    model = load_model_from_checkpoint(checkpoint_path, device=device)
+
+    sp = spm.SentencePieceProcessor()
+    sp.load(tokenizer_path)
+
+    if sentences is None:
+        sentences = [
+            "भारत एक विविधताओं से भरा देश है।",
+            "प्रधानमंत्री ने आज एक नई योजना की घोषणा की।",
+        ]
+
+    return _analyze_model_attention(model, sp, sentences, report_dir,
+                                     early_layer, late_layer, devanagari_font,
+                                     label="pretrained")
+
+
+def run_post_finetune_attention_analysis(project_dir, lora_checkpoint_path=None,
+                                          pretrained_checkpoint_path=None,
+                                          device=None, sentences=None,
+                                          early_layer=0, late_layer=None):
+    """
+    Phase 3 (post-finetune): identical analysis, but on the pretrained
+    model with the BEST LoRA adapter (picked by validation loss in Cell 31)
+    applied on top. Saved under report/ tagged "finetuned". Also writes a
+    pretrained-vs-finetuned comparison (see compare_pretrained_vs_finetuned
+    below) if the pretrained summary already exists.
+
+    ⚠️ VIVA: we rebuild the base model fresh from the PRETRAINED checkpoint
+    and apply the saved LoRA weights on top with load_lora_checkpoint() —
+    we do NOT reuse the in-memory `sft_model` from training, so this
+    function works standalone in a later cell/session too.
+    """
+    devanagari_font = setup_devanagari_font()
+
+    if device is None:
+        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+    if pretrained_checkpoint_path is None:
+        pretrained_checkpoint_path = os.path.join(
+            project_dir, 'hindi', 'train', 'checkpoints_full', 'best', 'latest.pt'
+        )
+    if lora_checkpoint_path is None:
+        lora_checkpoint_path = os.path.join(
+            project_dir, 'hindi', 'finetune', 'checkpoints', 'lora_r16.pt'
+        )
+
+    tokenizer_path = os.path.join(project_dir, 'hindi', 'tokenizer', 'hindi_sp.model')
+    report_dir = os.path.join(project_dir, 'report')
+
+    model = load_model_from_checkpoint(pretrained_checkpoint_path, device=device)
+    model = load_lora_checkpoint(model, lora_checkpoint_path, device=device)
+
+    sp = spm.SentencePieceProcessor()
+    sp.load(tokenizer_path)
+
+    if sentences is None:
+        sentences = [
+            "भारत एक विविधताओं से भरा देश है।",
+            "प्रधानमंत्री ने आज एक नई योजना की घोषणा की।",
+        ]
+
+    summary = _analyze_model_attention(model, sp, sentences, report_dir,
+                                        early_layer, late_layer, devanagari_font,
+                                        label="finetuned")
+
+    # ⚠️ VIVA: the ORIGINAL Phase 2 run (before this file added the
+    # "_pretrained" suffix) saved its summary as the unsuffixed
+    # "hindi_attention_summary.json" — we check the new name first, then
+    # fall back to that old one, so you don't have to rerun Phase 2 on
+    # Colab just to get the comparison.
+    candidate_paths = [
+        os.path.join(report_dir, "hindi_attention_summary_pretrained.json"),
+        os.path.join(report_dir, "hindi_attention_summary.json"),
+    ]
+    pretrained_summary_path = next((p for p in candidate_paths if os.path.exists(p)), None)
+
+    if pretrained_summary_path is not None:
+        with open(pretrained_summary_path) as f:
+            pretrained_summary = json.load(f)
+        compare_pretrained_vs_finetuned(pretrained_summary, summary, report_dir)
+    else:
+        print(f"\nNote: no pretrained attention summary found at "
+              f"{candidate_paths} — run run_attention_analysis() first if "
+              "you want a pretrained-vs-finetuned comparison plot, not "
+              "just the finetuned numbers.")
+
+    return summary
+
+
+def compare_pretrained_vs_finetuned(pretrained_summary, finetuned_summary, report_dir):
+    """
+    Side-by-side comparison of mean attention distance per head, for the
+    LATE layer (where finetuning-driven changes tend to show up most),
+    pretrained vs. finetuned. Saves a grouped bar chart plus a JSON diff.
+
+    ⚠️ VIVA: we compare the LATE layer specifically because it's closest to
+    the output head — if LoRA finetuning (on W_Q/W_V) changed how the
+    model uses context to make its next-token decision, a late layer is
+    the most likely place to see it. Early layers tend to stay fairly
+    generic across finetuning.
+    """
+    late_layer = pretrained_summary["late_layer"]
+    pre_distance = np.array(pretrained_summary["mean_distance_by_layer_head"])[late_layer]
+    fine_distance = np.array(finetuned_summary["mean_distance_by_layer_head"])[late_layer]
+    pre_entropy = np.array(pretrained_summary["mean_entropy_by_layer_head"])[late_layer]
+    fine_entropy = np.array(finetuned_summary["mean_entropy_by_layer_head"])[late_layer]
+
+    n_heads = len(pre_distance)
+    x = np.arange(n_heads)
+    width = 0.35
+
+    plt.figure(figsize=(9, 5))
+    plt.bar(x - width / 2, pre_distance, width=width, label="Pretrained")
+    plt.bar(x + width / 2, fine_distance, width=width, label="Finetuned (LoRA)")
+    plt.xlabel("Head index")
+    plt.ylabel("Mean attention distance (tokens)")
+    plt.title(f"Layer {late_layer}: Mean Attention Distance, Pretrained vs. Finetuned")
+    plt.xticks(x, [str(h) for h in range(n_heads)])
+    plt.legend()
+    plt.tight_layout()
+    plot_path = os.path.join(report_dir, "hindi_attention_comparison.png")
+    plt.savefig(plot_path, dpi=150)
+    plt.close()
+    print(f"\nSaved pretrained-vs-finetuned comparison plot to {plot_path}")
+
+    comparison = {
+        "late_layer": late_layer,
+        "distance_pretrained": pre_distance.tolist(),
+        "distance_finetuned": fine_distance.tolist(),
+        "distance_change": (fine_distance - pre_distance).tolist(),
+        "entropy_pretrained": pre_entropy.tolist(),
+        "entropy_finetuned": fine_entropy.tolist(),
+        "entropy_change": (fine_entropy - pre_entropy).tolist(),
+    }
+    comparison_path = os.path.join(report_dir, "hindi_attention_comparison.json")
+    with open(comparison_path, 'w') as f:
+        json.dump(comparison, f, indent=2)
+    print(f"Saved pretrained-vs-finetuned comparison numbers to {comparison_path}")
+
+    print(f"\n{'=' * 60}")
+    print(f"  LAYER {late_layer}: DISTANCE CHANGE (finetuned - pretrained)")
+    print('=' * 60)
+    for h in range(n_heads):
+        print(f"  Head {h}: {pre_distance[h]:.2f} -> {fine_distance[h]:.2f} "
+              f"(Δ={fine_distance[h] - pre_distance[h]:+.2f})")
+
+    return comparison
 
 
 if __name__ == "__main__":
