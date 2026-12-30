@@ -2,7 +2,7 @@
 WHAT: Supervised Finetuning (SFT) of the pretrained Hindi model via LoRA.
 WHY:  Pretraining taught the model "predict the next Hindi word" on raw
       text. SFT teaches it a NEW behavior: "given an instruction, produce
-      a helpful answer" — using a small (3,000-example) reasoning-flavored
+      a helpful answer" — using a small reasoning-flavored
       instruction dataset. LoRA keeps this cheap: instead of updating all
       ~26.7M pretrained parameters, we freeze every one of them and train
       only a small number of new parameters (two tiny matrices per
@@ -11,7 +11,7 @@ WHY:  Pretraining taught the model "predict the next Hindi word" on raw
 HOW:  1. Load the pretrained checkpoint (same loader generate.py uses).
       2. Wrap W_Q and W_V in every block with LoRALinear (rank r).
       3. Freeze everything except the new LoRA matrices.
-      4. Train on the 3,000-example SFT set (held out 10% as validation)
+      4. Train on the reasoning-flavored SFT set (held out 10% as validation)
          with the model's EXISTING forward(input_ids, targets) — no new
          loss code needed, because SFTDataset already masks the targets
          correctly (see sft_dataset.py).
@@ -58,7 +58,7 @@ def evaluate_sft(model, val_loader, device):
     """
     Average loss over the held-out SFT validation examples.
 
-    ⚠️ VIVA: Why bother with a validation split for a 3,000-example SFT
+    ⚠️ VIVA: Why bother with a validation split for a small SFT
     set? Training loss alone can't tell apart "this rank/config actually
     learned the task" from "this rank memorized the small training set."
     A higher LoRA rank has more trainable parameters, so it's MORE prone
@@ -141,19 +141,26 @@ def train_sft(model, train_loader, device, val_loader=None, num_epochs=3,
 
 
 def run_sft(project_dir, pretrained_checkpoint=None, r=8, alpha=16,
-            lora_dropout=0.05, n_examples=3000, max_len=512,
+            lora_dropout=0.05, n_examples=6000, max_len=512,
             batch_size=8, num_epochs=3, lr=3e-4, device=None):
     """
     Convenience entry point: loads the pretrained checkpoint, applies
-    LoRA, builds the 3,000-example reasoning SFT dataset, trains, saves
-    the LoRA checkpoint, and runs a quick before/after generation check.
+    LoRA, builds the reasoning-flavored SFT dataset, trains, saves the
+    LoRA checkpoint, and runs a quick before/after generation check.
 
     ⚠️ VIVA: max_len=512 matches the pretrained model's max_seq_len (see
     configs/model_config.py) — that's the hard ceiling, since the model
     only has learned position embeddings for positions 0-511. With the
-    earlier max_len=256, roughly half of the 3,000 examples (prompt +
-    answer combined) were too long and got skipped entirely; 512 keeps
-    far more of them, giving SFT a bigger training set to learn from.
+    earlier max_len=256, roughly half of the examples (prompt + answer
+    combined) were too long and got skipped entirely; 512 keeps far more
+    of them, giving SFT a bigger training set to learn from.
+
+    ⚠️ VIVA: n_examples=6000 — the dataset has 6,587 reasoning-flavored
+    examples total (see load_reasoning_subset's print output). Asking
+    for 6,000 stays WITHIN that pool, so every example is still genuinely
+    reasoning-flavored — no generic non-reasoning examples get mixed in
+    to "top up" the count, unlike the earlier n_examples=3000 default,
+    which only used about half the available reasoning-flavored pool.
     """
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'

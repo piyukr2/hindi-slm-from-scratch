@@ -1,6 +1,6 @@
 """
 WHAT: Downloads the FreedomIntelligence/alpaca-gpt4-hindi dataset from
-      Hugging Face, picks a "reasoning-flavored" subset of 3,000 examples
+      Hugging Face, picks a "reasoning-flavored" subset of up to 6,000 examples
       from it, formats each as an instruction-following prompt, and turns
       the result into tokenized (input_ids, targets) pairs ready for SFT.
 WHY:  Our base model was only ever trained to "predict the next Hindi
@@ -113,7 +113,7 @@ def _is_reasoning_flavored(instruction, input_text):
     return any(keyword in combined for keyword in REASONING_KEYWORDS)
 
 
-def load_reasoning_subset(n_examples=3000, seed=42,
+def load_reasoning_subset(n_examples=6000, seed=42,
                            dataset_name="FreedomIntelligence/alpaca-gpt4-hindi"):
     """
     Download the dataset and return a list of up to `n_examples` dicts,
@@ -122,7 +122,7 @@ def load_reasoning_subset(n_examples=3000, seed=42,
 
     ⚠️ VIVA: If fewer than n_examples reasoning-flavored examples exist in
     the dataset, we "top up" with random OTHER examples so training still
-    has a full 3,000-example set — a tiny reasoning-only dataset would be
+    has a full n_examples set — a tiny reasoning-only dataset would be
     too small to finetune on meaningfully.
     """
     from datasets import load_dataset  # imported here so this file can be
@@ -262,7 +262,7 @@ class SFTDataset(Dataset):
         return input_ids, targets
 
 
-def build_sft_dataset(tokenizer_path, n_examples=3000, max_len=512,
+def build_sft_dataset(tokenizer_path, n_examples=6000, max_len=512,
                        pad_id=0, eos_id=3, seed=42,
                        dataset_name="FreedomIntelligence/alpaca-gpt4-hindi"):
     """Convenience one-call entry point: download, filter, tokenize."""
