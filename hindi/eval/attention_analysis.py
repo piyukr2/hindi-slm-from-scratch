@@ -176,11 +176,20 @@ def plot_attention_heatmap(attn_weights_layer, tokens, layer_idx, head_idx,
     # (1, n_heads, seq, seq) -> this head's (seq, seq) matrix
     weights = attn_weights_layer[0, head_idx].cpu().numpy()
 
+    # ⚠️ VIVA: SentencePiece prefixes every token that starts a new word
+    # with '▁' (U+2581, LOWER ONE EIGHTH BLOCK) — useful for the tokenizer,
+    # but Noto Sans Devanagari (a script-specific font) has NO glyph for
+    # it, so it would render as an invisible/missing box on every label.
+    # We swap it for a plain space (which every font has) purely for
+    # display — this only affects the heatmap's axis labels, not the
+    # actual token IDs used anywhere else.
+    display_tokens = [t.replace('▁', ' ') for t in tokens]
+
     plt.figure(figsize=(8, 7))
     ax = sns.heatmap(
         weights,
-        xticklabels=tokens,
-        yticklabels=tokens,
+        xticklabels=display_tokens,
+        yticklabels=display_tokens,
         cmap="viridis",
         cbar_kws={"label": "Attention weight"},  # ⚠️ spec requires a legend
     )
@@ -191,12 +200,20 @@ def plot_attention_heatmap(attn_weights_layer, tokens, layer_idx, head_idx,
     ax.set_xlabel("Key position (attended TO)")
     ax.set_ylabel("Query position (attending FROM)")
 
+    # ⚠️ VIVA: rotation/fontsize are set in the SAME set_xticklabels /
+    # set_yticklabels call as fontproperties, not a later plt.xticks() /
+    # plt.yticks() call — some matplotlib versions rebuild tick-label Text
+    # objects when you re-apply properties that way, which can silently
+    # drop a fontproperties set earlier. Setting everything together
+    # avoids depending on that ordering at all.
+    xtick_kwargs = {"rotation": 90, "fontsize": 7}
+    ytick_kwargs = {"rotation": 0, "fontsize": 7}
     if devanagari_font is not None:
-        ax.set_xticklabels(ax.get_xticklabels(), fontproperties=devanagari_font)
-        ax.set_yticklabels(ax.get_yticklabels(), fontproperties=devanagari_font)
+        xtick_kwargs["fontproperties"] = devanagari_font
+        ytick_kwargs["fontproperties"] = devanagari_font
+    ax.set_xticklabels(ax.get_xticklabels(), **xtick_kwargs)
+    ax.set_yticklabels(ax.get_yticklabels(), **ytick_kwargs)
 
-    plt.xticks(rotation=90, fontsize=7)
-    plt.yticks(rotation=0, fontsize=7)
     plt.tight_layout()
     plt.savefig(save_path, dpi=150)
     plt.close()
