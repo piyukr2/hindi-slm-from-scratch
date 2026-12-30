@@ -16,13 +16,15 @@ HOW:  1. Download the dataset, auto-detect its column names.
          to predict the ANSWER portion, never the instruction it was
          already given (see SFTDataset.__init__ below for the details).
 
-⚠️ VIVA: This dataset's exact column names were NOT verified against a
-live download when this file was written (no internet access at the
-time). _get_text_fields() below tries the most common Alpaca-style
-column-name patterns automatically and prints the dataset's real column
-names the first time you run it — if none of the patterns match, it
-raises a clear error telling you exactly what columns exist, so you can
-add one more pattern in a single place.
+⚠️ VIVA: This dataset stores each example as a single-turn ShareGPT-style
+CONVERSATION — columns ['conversations', 'id'], where 'conversations' is
+a list of {'from': 'human'|'gpt', 'value': '...'} turns — rather than
+flat instruction/output columns. _get_text_fields() below handles that
+shape directly, plus a few common flat Alpaca-style patterns as a
+fallback for other datasets. It prints the dataset's real column names
+on every run, and raises a clear error listing the actual columns if
+none of the known patterns match, so a new dataset's shape can be added
+in one place.
 """
 
 import os
@@ -81,6 +83,23 @@ def _get_text_fields(example):
         return example.get('prompt', ''), '', example.get('response', '')
     if {'question', 'answer'}.issubset(keys):
         return example.get('question', ''), '', example.get('answer', '')
+
+    # ⚠️ VIVA: alpaca-gpt4-hindi actually stores each example as a
+    # ShareGPT-style CONVERSATION, not flat instruction/output columns:
+    # example['conversations'] is a list of turns, each a dict like
+    # {'from': 'human', 'value': '...'} or {'from': 'gpt', 'value': '...'}.
+    # We take the first human turn as the instruction and the first gpt
+    # turn as the answer, since each example here is a single Q&A pair,
+    # not a multi-turn chat.
+    if 'conversations' in keys:
+        turns = example['conversations'] or []
+        human_turns = [t.get('value', '') for t in turns
+                       if t.get('from') in ('human', 'user')]
+        gpt_turns = [t.get('value', '') for t in turns
+                     if t.get('from') in ('gpt', 'assistant', 'bot')]
+        instruction = human_turns[0] if human_turns else ''
+        output = gpt_turns[0] if gpt_turns else ''
+        return instruction, '', output
 
     raise KeyError(
         f"sft_dataset.py doesn't recognize this dataset's columns: "
