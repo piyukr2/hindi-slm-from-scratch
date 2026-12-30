@@ -5,21 +5,30 @@ WHY:  Pretraining taught the model "predict the next Hindi word" on raw
       a helpful answer" — using a small (3,000-example) reasoning-flavored
       instruction dataset. LoRA keeps this cheap: instead of updating all
       ~26.7M pretrained parameters, we freeze every one of them and train
-      only ~98K new parameters (two tiny matrices per W_Q/W_V, in each of
-      the 8 blocks — see lora.py for the exact math).
+      only a small number of new parameters (two tiny matrices per
+      W_Q/W_V, in each of the 8 blocks — see lora.py for the exact math;
+      rank r controls how tiny — r=8 gives ~98K trainable parameters).
 HOW:  1. Load the pretrained checkpoint (same loader generate.py uses).
-      2. Wrap W_Q and W_V in every block with LoRALinear (rank r=8).
+      2. Wrap W_Q and W_V in every block with LoRALinear (rank r).
       3. Freeze everything except the new LoRA matrices.
-      4. Train on the 3,000-example SFT set with the model's EXISTING
-         forward(input_ids, targets) — no new loss code needed, because
-         SFTDataset already masks the targets correctly (see sft_dataset.py).
+      4. Train on the 3,000-example SFT set (held out 10% as validation)
+         with the model's EXISTING forward(input_ids, targets) — no new
+         loss code needed, because SFTDataset already masks the targets
+         correctly (see sft_dataset.py).
       5. Save ONLY the small LoRA weights (a few hundred KB, not 100MB+).
 
 HOW TO RUN (on Colab, with Drive mounted and PROJECT_DIR set, as in
 colab_train_hindi.py):
     import sys; sys.path.insert(0, PROJECT_DIR)
     from hindi.finetune.train_sft import run_sft
-    run_sft(PROJECT_DIR)
+    result = run_sft(PROJECT_DIR, r=8, alpha=16)
+    print(result['final_val_loss'])
+
+⚠️ VIVA: run_sft() returns a dict (not just the model) — {'model', 'r',
+'alpha', 'final_val_loss', 'checkpoint_path'} — specifically so you can
+call it with a few different `r` values and compare their
+'final_val_loss' to pick the best rank. See the rank-comparison cell in
+SLM_pretraining.ipynb.
 """
 
 import os
@@ -41,11 +50,37 @@ from hindi.finetune.lora import (
 from hindi.finetune.sft_dataset import build_sft_dataset
 
 import sentencepiece as spm
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, random_split
 
 
-def train_sft(model, train_loader, device, num_epochs=3, lr=3e-4,
-              log_every=20, max_grad_norm=1.0):
+@torch.no_grad()
+def evaluate_sft(model, val_loader, device):
+    """
+    Average loss over the held-out SFT validation examples.
+
+    ⚠️ VIVA: Why bother with a validation split for a 3,000-example SFT
+    set? Training loss alone can't tell apart "this rank/config actually
+    learned the task" from "this rank memorized the small training set."
+    A higher LoRA rank has more trainable parameters, so it's MORE prone
+    to overfitting a small dataset like this one — val loss is what lets
+    us compare ranks fairly instead of just picking whichever one
+    memorized hardest.
+    """
+    model.eval()
+    total_loss = 0.0
+    total_batches = 0
+    for input_ids, targets in val_loader:
+        input_ids = input_ids.to(device)
+        targets = targets.to(device)
+        _, loss, _ = model(input_ids, targets)
+        total_loss += loss.item()
+        total_batches += 1
+    model.train()
+    return total_loss / max(total_batches, 1)
+
+
+def train_sft(model, train_loader, device, val_loader=None, num_epochs=3,
+              lr=3e-4, log_every=20, max_grad_norm=1.0):
     """
     The actual SFT training loop.
 
@@ -53,17 +88,21 @@ def train_sft(model, train_loader, device, num_epochs=3, lr=3e-4,
     it's deliberately much simpler:
       - No learning-rate warmup/decay schedule (a fixed lr is fine for a
         few thousand steps on a tiny, already-pretrained model).
-      - No validation split / checkpoint-every-N-steps resume logic (this
-        run is short enough to just finish in one sitting).
+      - No checkpoint-every-N-steps resume logic (this run is short
+        enough to just finish in one sitting).
       - optimizer only sees get_lora_parameters(model) — the ~98K LoRA
         parameters — NOT model.parameters() (~26.7M), because every other
         parameter has requires_grad=False (see freeze_non_lora_parameters).
+
+    If val_loader is given, prints validation loss after every epoch
+    (see evaluate_sft) — useful for comparing different LoRA ranks.
     """
     optimizer = torch.optim.AdamW(get_lora_parameters(model), lr=lr)
 
     model.train()
     step = 0
     start_time = time.time()
+    final_val_loss = None
 
     for epoch in range(num_epochs):
         print(f"\n--- SFT Epoch {epoch + 1}/{num_epochs} ---")
@@ -93,8 +132,12 @@ def train_sft(model, train_loader, device, num_epochs=3, lr=3e-4,
                 print(f"  Step {step:>5d} | Loss: {loss.item():.4f} | "
                       f"Elapsed: {elapsed:.0f}s")
 
+        if val_loader is not None:
+            final_val_loss = evaluate_sft(model, val_loader, device)
+            print(f"  📊 Validation loss after epoch {epoch + 1}: {final_val_loss:.4f}")
+
     print(f"\nSFT training complete — {step} total steps.")
-    return model
+    return model, final_val_loss
 
 
 def run_sft(project_dir, pretrained_checkpoint=None, r=8, alpha=16,
@@ -147,20 +190,39 @@ def run_sft(project_dir, pretrained_checkpoint=None, r=8, alpha=16,
     print(f"  Total parameters:            {n_total:,}")
     print(f"  Trainable fraction:          {100 * n_trainable / n_total:.2f}%")
 
-    # ===== STEP 3: Build the SFT dataset =====
+    # ===== STEP 3: Build the SFT dataset, held out 10% as validation =====
     print(f"\n===== Building SFT dataset ({n_examples} reasoning-flavored examples) =====")
     sft_dataset = build_sft_dataset(
         tokenizer_path, n_examples=n_examples, max_len=max_len,
         pad_id=model.pad_id, eos_id=3,
     )
-    train_loader = DataLoader(sft_dataset, batch_size=batch_size, shuffle=True)
+    # ⚠️ VIVA: A FIXED generator seed (not the global random seed) means
+    # every call to run_sft() — whatever rank r you pass — gets the EXACT
+    # SAME train/val split, since load_reasoning_subset() is itself
+    # deterministic (seed=42 default). That's what makes comparing
+    # validation loss ACROSS DIFFERENT RANKS a fair comparison: every
+    # rank is trained and evaluated on the identical examples.
+    n_val = max(1, int(0.1 * len(sft_dataset)))
+    n_train = len(sft_dataset) - n_val
+    train_set, val_set = random_split(
+        sft_dataset, [n_train, n_val],
+        generator=torch.Generator().manual_seed(42),
+    )
+    print(f"  Split: {n_train} train / {n_val} validation examples")
+    train_loader = DataLoader(train_set, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_set, batch_size=batch_size, shuffle=False)
 
     # ===== STEP 4: Train =====
     print("\n===== Starting SFT training =====")
-    model = train_sft(model, train_loader, device, num_epochs=num_epochs, lr=lr)
+    model, final_val_loss = train_sft(
+        model, train_loader, device, val_loader=val_loader,
+        num_epochs=num_epochs, lr=lr,
+    )
 
     # ===== STEP 5: Save the (small) LoRA checkpoint =====
-    save_path = os.path.join(sft_checkpoint_dir, "lora_r8.pt")
+    # ⚠️ Filename includes the rank so different ranks don't overwrite
+    # each other's checkpoint when comparing several.
+    save_path = os.path.join(sft_checkpoint_dir, f"lora_r{r}.pt")
     save_lora_checkpoint(model, save_path, r=r, alpha=alpha,
                           target_matrices=('W_Q', 'W_V'))
 
@@ -169,7 +231,13 @@ def run_sft(project_dir, pretrained_checkpoint=None, r=8, alpha=16,
     generate_samples(model, sp, prompts, device=device, max_new_tokens=40,
                       temperatures=(0.0,))
 
-    return model
+    return {
+        'model': model,
+        'r': r,
+        'alpha': alpha,
+        'final_val_loss': final_val_loss,
+        'checkpoint_path': save_path,
+    }
 
 
 if __name__ == "__main__":
