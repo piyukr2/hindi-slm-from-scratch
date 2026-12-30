@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Hindi Transformer LM — How This Project Works</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --text: #1f2933;
+    --muted: #5b6676;
+    --box-bg: #eef4fd;
+    --box-border: #3b6fa0;
+    --box-text: #1b3a57;
+    --weight-bg: #fdf3e7;
+    --weight-border: #c98a2c;
+    --accent: #2f6fb3;
+    --accent-soft: #e7f0fb;
+    --code-bg: #f3f5f8;
+    --nav-bg: #f7f9fc;
+    --nav-border: #e1e6ee;
+    --shadow: 0 1px 3px rgba(20, 30, 50, 0.08);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    line-height: 1.6;
+  }
+
+  .layout {
+    display: flex;
+    max-width: 1300px;
+    margin: 0 auto;
+  }
+
+  nav {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    width: 230px;
+    flex-shrink: 0;
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--nav-bg);
+    border-right: 1px solid var(--nav-border);
+    padding: 24px 16px;
+  }
+
+  nav .nav-title {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+
+  nav a {
+    display: block;
+    padding: 6px 8px;
+    margin: 2px 0;
+    border-radius: 6px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 14px;
+  }
+
+  nav a:hover { background: var(--accent-soft); }
+
+  main {
+    flex: 1;
+    min-width: 0;
+    padding: 40px 48px 120px;
+  }
+
+  h1 {
+    font-size: 28px;
+    margin-bottom: 4px;
+  }
+
+  .subtitle {
+    color: var(--muted);
+    font-size: 16px;
+    margin-bottom: 36px;
+  }
+
+  section {
+    margin-bottom: 64px;
+    scroll-margin-top: 20px;
+  }
+
+  h2 {
+    font-size: 21px;
+    border-bottom: 2px solid var(--nav-border);
+    padding-bottom: 8px;
+    margin-bottom: 18px;
+  }
+
+  h3 {
+    font-size: 16px;
+    color: var(--accent);
+    margin: 28px 0 10px;
+  }
+
+  p { margin: 0 0 14px; }
+
+  code {
+    background: var(--code-bg);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 0.9em;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  }
+
+  .callout {
+    background: var(--accent-soft);
+    border-left: 4px solid var(--accent);
+    padding: 12px 16px;
+    border-radius: 6px;
+    margin: 16px 0;
+    font-size: 14.5px;
+  }
+
+  /* ---------- reading order ---------- */
+
+  .reading-order {
+    list-style: none;
+    counter-reset: step;
+    padding: 0;
+  }
+
+  .reading-order li {
+    counter-increment: step;
+    position: relative;
+    padding: 12px 16px 12px 52px;
+    margin-bottom: 8px;
+    background: #fafbfd;
+    border: 1px solid var(--nav-border);
+    border-radius: 8px;
+  }
+
+  .reading-order li::before {
+    content: counter(step);
+    position: absolute;
+    left: 14px;
+    top: 12px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: white;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .reading-order .file {
+    font-family: Consolas, monospace;
+    font-weight: 700;
+    color: var(--box-text);
+    display: block;
+    margin-bottom: 2px;
+  }
+
+  .reading-order .why { color: var(--muted); font-size: 14px; }
+
+  /* ---------- diagram building blocks ---------- */
+
+  .flow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 24px 0;
+  }
+
+  .row {
+    display: flex;
+    justify-content: center;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+
+  .box {
+    background: var(--box-bg);
+    border: 1.5px solid var(--box-border);
+    color: var(--box-text);
+    border-radius: 10px;
+    padding: 10px 16px;
+    text-align: center;
+    min-width: 170px;
+    box-shadow: var(--shadow);
+  }
+
+  .box.wide { min-width: 260px; }
+  .box.narrow { min-width: 120px; }
+
+  .box.highlight {
+    border: 2.5px solid var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  .box .label {
+    font-weight: 700;
+    font-size: 14.5px;
+  }
+
+  .box .shape {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+
+  .box .note {
+    font-size: 12px;
+    margin-top: 4px;
+    color: var(--box-text);
+    opacity: 0.85;
+  }
+
+  .box.weight {
+    background: var(--weight-bg);
+    border: 1.5px dashed var(--weight-border);
+    color: #6b4612;
+  }
+
+  .arrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 13px;
+    margin: 2px 0;
+  }
+
+  .arrow .glyph {
+    font-size: 20px;
+    line-height: 1;
+    color: var(--accent);
+  }
+
+  .merge-line {
+    width: 2px;
+    height: 20px;
+    background: var(--box-border);
+    margin: 0 auto;
+  }
+
+  .legend {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--muted);
+    margin: 10px 0 20px;
+  }
+
+  .legend .swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
+  .legend .swatch.data { background: var(--box-bg); border: 1.5px solid var(--box-border); }
+  .legend .swatch.weight { background: var(--weight-bg); border: 1.5px dashed var(--weight-border); }
+
+  table.glossary {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    margin: 12px 0;
+  }
+
+  table.glossary th, table.glossary td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--nav-border);
+    vertical-align: top;
+  }
+
+  table.glossary th { color: var(--muted); font-weight: 600; }
+
+  .loopback {
+    border: 1.5px dashed var(--accent);
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: var(--accent);
+    font-size: 13px;
+    margin-top: 10px;
+  }
+
+  footer {
+    color: var(--muted);
+    font-size: 13px;
+    border-top: 1px solid var(--nav-border);
+    padding-top: 16px;
+    margin-top: 40px;
+  }
+</style>
+</head>
+<body>
+
+<div class="layout">
+  <nav>
+    <div class="nav-title">Contents</div>
+    <a href="#overview">1. What is this project?</a>
+    <a href="#reading-order">2. Reading order</a>
+    <a href="#key-terms">3. Key terms (SentencePiece, metrics)</a>
+    <a href="#pipeline">4. End-to-end pipeline</a>
+    <a href="#model-architecture">5. Model architecture</a>
+    <a href="#transformer-block">6. Inside one block</a>
+    <a href="#attention">7. Attention, step by step</a>
+    <a href="#training-loop">8. Training loop</a>
+    <a href="#evaluation">9. Evaluation pipeline</a>
+    <a href="#glossary">10. Glossary</a>
+  </nav>
+
+  <main>
+    <h1>Hindi Transformer LM — How This Project Works</h1>
+    <div class="subtitle">
+      A plain-language guide to the design, the code, and how data flows through it —
+      written so you can explain every part of it in your viva.
+    </div>
+
+    <!-- ============================================================ -->
+    <section id="overview">
+      <h2>1. What is this project?</h2>
+      <p>
+        This project builds a small language model for Hindi — a program that reads Hindi
+        text and learns to predict "what word (or word-piece) comes next". It is built
+        <strong>completely from scratch</strong> in PyTorch: no pretrained models, no
+        pretrained tokenizer, no Hugging Face Transformer classes. Every matrix
+        multiplication inside the model is code you can open and read.
+      </p>
+      <p>
+        At a high level, three things had to be built, in this order:
+      </p>
+      <ol>
+        <li><strong>Data pipeline</strong> — collect Hindi text, clean it, split it into train / validation / test.</li>
+        <li><strong>Tokenizer</strong> — a tool that turns Hindi text into a list of numbers (because a neural network can only work with numbers).</li>
+        <li><strong>Model + training loop</strong> — a Transformer (~26.7M parameters) that is trained to predict the next token, and all the machinery (checkpoints, learning-rate schedule, validation) needed to train it reliably on Google Colab, which can disconnect at any time.</li>
+      </ol>
+      <p>
+        After training ("pretraining"), the model is evaluated in several ways — explained
+        in section 8 — to answer: <em>does it actually produce sensible Hindi, and how
+        "surprised" is it by real Hindi text it hasn't seen?</em>
+      </p>
+      <div class="callout">
+        Model size used in this project: <code>vocab_size=32000</code>,
+        <code>d_model=384</code>, <code>n_heads=6</code>, <code>n_layers=8</code>,
+        <code>d_ff=1536</code>, <code>max_seq_len=512</code> → about
+        <strong>26.7 million</strong> trainable parameters.
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="reading-order">
+      <h2>2. Suggested reading order</h2>
+      <p>
+        Read the files in this order. It goes <em>"small building block first, then the
+        thing built from it"</em> — so you never meet code that uses something you
+        haven't seen yet.
+      </p>
+      <ol class="reading-order">
+        <li>
+          <span class="file">hindi/configs/model_config.py</span>
+          <span class="why">Every number the model uses (dimensions, learning rate, batch size) lives here, with a plain-English reason for each choice. Read this first so every later file's numbers make sense.</span>
+        </li>
+        <li>
+          <span class="file">hindi/data/prepare_data.py</span>
+          <span class="why">Where the raw Hindi text comes from, how it is cleaned, deduplicated, and split into train.txt / val.txt / test.txt. This is the very start of the pipeline.</span>
+        </li>
+        <li>
+          <span class="file">hindi/tokenizer/train_tokenizer.py</span>
+          <span class="why">How Hindi text becomes a list of integer token IDs. Needed before anything about "tensors of token IDs" makes sense.</span>
+        </li>
+        <li>
+          <span class="file">hindi/train/dataset.py</span>
+          <span class="why">Turns a tokenized text file into fixed-length chunks the model can be trained on, batch by batch.</span>
+        </li>
+        <li>
+          <span class="file">hindi/model/attention.py</span>
+          <span class="why">The single most important mechanism in a Transformer. Read this carefully — section 6 of this guide walks through it shape-by-shape alongside the code.</span>
+        </li>
+        <li>
+          <span class="file">hindi/model/feed_forward.py</span>
+          <span class="why">The simpler of the two sub-layers inside a Transformer block — two linear layers with a non-linearity in between.</span>
+        </li>
+        <li>
+          <span class="file">hindi/model/transformer_block.py</span>
+          <span class="why">Combines attention + feed-forward with residual connections and layer normalization into one reusable block.</span>
+        </li>
+        <li>
+          <span class="file">hindi/model/transformer.py</span>
+          <span class="why">The full model: embeddings → stack of blocks → output layer. Also contains <code>generate()</code>, used for producing text.</span>
+        </li>
+        <li>
+          <span class="file">hindi/train/train.py</span>
+          <span class="why">The training loop: optimizer, learning-rate schedule, checkpoint save/resume, validation. This is where the model actually learns.</span>
+        </li>
+        <li>
+          <span class="file">hindi/eval/generate.py</span>
+          <span class="why">Loads a trained checkpoint and generates Hindi text from a prompt — the quickest way to "see" what the model learned.</span>
+        </li>
+        <li>
+          <span class="file">hindi/eval/metrics.py</span>
+          <span class="why">Measures how well the model predicts held-out text: perplexity and bits-per-byte.</span>
+        </li>
+        <li>
+          <span class="file">hindi/eval/generation_quality.py</span>
+          <span class="why">Scores generated text against reference text (BLEU / chrF / ROUGE-L) and measures repetitiveness.</span>
+        </li>
+        <li>
+          <span class="file">hindi/eval/attention_analysis.py</span>
+          <span class="why">Visualizes what each attention head actually looks at — heatmaps, entropy, and attention distance.</span>
+        </li>
+      </ol>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="key-terms">
+      <h2>3. Key terms you'll see throughout this project</h2>
+      <p>
+        A quick, plain-language glossary for two groups of terms that show up
+        everywhere in this codebase, before we dive into diagrams that use them.
+      </p>
+
+      <h3 style="margin-top:22px;">What is SentencePiece?</h3>
+      <p>
+        Before the model can read any Hindi text, the text has to be chopped into
+        small pieces called <strong>tokens</strong> — think of tokens as the model's
+        "words" (though they're often smaller than real words). <strong>SentencePiece</strong>
+        is the tool (<code>train_tokenizer.py</code>) used to learn HOW to do this
+        chopping, directly from the training data, before any training of the actual
+        language model happens.
+      </p>
+      <p>
+        <strong>Simple example:</strong> a human word like <code>"खूबसूरत"</code> (beautiful)
+        might not appear often enough in the data to deserve its own token, so
+        SentencePiece might learn to split it into smaller, more frequent pieces —
+        similar to how, in English, "unhappiness" might get split into
+        <code>"un" + "happi" + "ness"</code> rather than staying one token. Common
+        whole words get kept as single tokens; rare/long words get broken into
+        reusable sub-pieces. This way, the model never encounters a word it has
+        absolutely no tokens for.
+      </p>
+      <p>
+        <strong>BPE</strong> (Byte-Pair Encoding) is the specific algorithm
+        SentencePiece uses to decide which pieces are worth keeping: it starts from
+        individual characters and repeatedly merges the most frequently-occurring
+        pairs of pieces into bigger pieces, building up a fixed-size vocabulary
+        (here, <code>vocab_size = 32000</code> — the 32,000 most useful pieces found
+        this way).
+      </p>
+      <div class="callout">
+        <strong>Why not just split on spaces, like English words?</strong> Hindi (and
+        many languages) don't tokenize cleanly on spaces alone, and splitting on
+        spaces would also give the model a HUGE vocabulary (every word form is a
+        separate token, including rare ones) — wasteful and causes "unknown word"
+        problems. Sub-word tokenization (SentencePiece/BPE) keeps the vocabulary a
+        fixed, manageable size while still being able to represent ANY input text,
+        by falling back to smaller pieces when needed.
+      </div>
+
+      <h3 style="margin-top:26px;">Evaluation metrics used in this project</h3>
+      <p>
+        Once the model is trained, several different metrics (in <code>hindi/eval/</code>)
+        answer different questions about how good it is. Here they are in plain
+        language, with tiny examples:
+      </p>
+      <table class="glossary">
+        <tr><th>Metric</th><th>What question it answers</th><th>Simple example</th></tr>
+        <tr>
+          <td><strong>Perplexity (PPL)</strong></td>
+          <td>"How surprised is the model by real text?" Lower = better. A perfect
+          model that is 100% sure of every next word has PPL = 1.</td>
+          <td>If the model is, on average, as uncertain as if it were guessing
+          uniformly among ~52 equally likely next tokens, PPL ≈ 52 (this model's
+          actual PPL on held-out test data).</td>
+        </tr>
+        <tr>
+          <td><strong>Bits-per-byte (BPB)</strong></td>
+          <td>Like perplexity, but measured in bits per BYTE of actual text instead
+          of per token — this makes it fair to compare across different tokenizers
+          or languages, since token count can vary.</td>
+          <td>BPB = 1.2 means the model needs about 1.2 bits, on average, to encode
+          each byte of real Hindi text it hasn't seen before.</td>
+        </tr>
+        <tr>
+          <td><strong>BLEU</strong></td>
+          <td>"How many word-sequences (n-grams) in the model's generated text also
+          appear in a human reference text?" Higher = closer match to the reference.</td>
+          <td>Reference: "the cat sat on the mat". Generated: "the cat sat on a mat".
+          Most word-pairs overlap ("the cat", "cat sat", "sat on") → fairly high BLEU,
+          even though it's not a perfect match.</td>
+        </tr>
+        <tr>
+          <td><strong>chrF / chrF++</strong></td>
+          <td>Like BLEU, but compares overlapping CHARACTER sequences instead of
+          whole words — more forgiving of small spelling/inflection differences,
+          which matters a lot for morphologically rich languages like Hindi.</td>
+          <td>"खाना" vs "खाने" (same root word, different grammatical form) share most
+          characters, so chrF gives partial credit where word-level BLEU might not.</td>
+        </tr>
+        <tr>
+          <td><strong>ROUGE-L</strong></td>
+          <td>"What's the Longest Common Subsequence of words between generated and
+          reference text?" Rewards generating text in the same overall order as the
+          reference, even if not every word matches exactly.</td>
+          <td>Reference: "I like cold coffee very much". Generated: "I really like
+          cold coffee". Longest common subsequence: "I like cold coffee" (4 words,
+          in order) → high ROUGE-L.</td>
+        </tr>
+        <tr>
+          <td><strong>Repetition rate</strong></td>
+          <td>"How often does the model repeat the same phrase (n-gram) instead of
+          saying something new?" Lower = less repetitive, usually healthier generation.</td>
+          <td>Generated: "the sun is bright the sun is bright" → the 4-gram "the sun
+          is bright" repeats → high (bad) repetition rate.</td>
+        </tr>
+        <tr>
+          <td><strong>Distinct-1 / Distinct-2</strong></td>
+          <td>"Out of all the words (Distinct-1) or word-pairs (Distinct-2) the model
+          generated, what fraction are actually UNIQUE?" Higher = more varied/diverse
+          vocabulary use, not just reusing the same few words.</td>
+          <td>Generated 100 words total, but only 40 of them are unique words →
+          Distinct-1 = 40/100 = 0.4.</td>
+        </tr>
+        <tr>
+          <td><strong>Attention entropy</strong></td>
+          <td>"How spread out vs. focused is a head's attention?" Low entropy = the
+          head focuses sharply on one or two tokens. High entropy = the head spreads
+          attention broadly across many tokens.</td>
+          <td>A head that puts 90% of its attention on just 1 neighboring token has
+          low entropy (focused); a head that spreads attention almost equally over
+          20 tokens has high entropy (diffuse).</td>
+        </tr>
+        <tr>
+          <td><strong>Mean attention distance</strong></td>
+          <td>"On average, how FAR AWAY (in token positions) does a head tend to look?"
+          Distinguishes "local" heads (look at nearby words) from "long-range" heads
+          (connect distant parts of the sentence).</td>
+          <td>A head that mostly attends to the token right before it has a mean
+          distance close to 1 (local); a head that often reaches back 20+ positions
+          has a much larger mean distance (long-range).</td>
+        </tr>
+      </table>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="pipeline">
+      <h2>4. End-to-end pipeline</h2>
+      <p>This is the whole project in one picture — from raw scraped text to a trained, evaluated model.</p>
+
+      <div class="legend">
+        <span><span class="swatch data"></span>data / computed tensor</span>
+        <span><span class="swatch weight"></span>learned parameters (weights)</span>
+      </div>
+
+      <div class="flow">
+        <div class="box"><div class="label">hindi_scraped.txt + Hugging Face datasets</div><div class="note">raw Hindi text, two sources</div></div>
+        <div class="arrow"><span class="glyph">↓</span> clean, dedupe, shuffle, split — prepare_data.py</div>
+        <div class="box"><div class="label">train.txt / val.txt / test.txt</div></div>
+        <div class="arrow"><span class="glyph">↓</span> train_tokenizer.py (SentencePiece BPE, vocab=32000)</div>
+        <div class="box weight"><div class="label">hindi_sp.model (the tokenizer)</div></div>
+        <div class="arrow"><span class="glyph">↓</span> TextDataset — dataset.py</div>
+        <div class="box"><div class="label">Batches of token-ID chunks</div><div class="shape">(batch=32, seq_len=512)</div></div>
+        <div class="arrow"><span class="glyph">↓</span> train.py — the training loop (section 7)</div>
+        <div class="box weight"><div class="label">TransformerLM (trained weights)</div><div class="note">saved as checkpoints</div></div>
+        <div class="arrow"><span class="glyph">↓</span> load the best checkpoint</div>
+        <div class="row">
+          <div class="box narrow"><div class="label">generate.py</div><div class="note">sample Hindi text</div></div>
+          <div class="box narrow"><div class="label">metrics.py</div><div class="note">perplexity / BPB</div></div>
+          <div class="box narrow"><div class="label">generation_quality.py</div><div class="note">BLEU / chrF / ROUGE-L</div></div>
+          <div class="box narrow"><div class="label">attention_analysis.py</div><div class="note">heatmaps / entropy</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="model-architecture">
+      <h2>5. Model architecture (TransformerLM)</h2>
+      <p>
+        This is what happens inside <code>TransformerLM.forward()</code> in
+        <code>transformer.py</code>, for one batch of token IDs.
+      </p>
+      <div class="flow">
+        <div class="box"><div class="label">Token IDs</div><div class="shape">(batch, seq_len)</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="row">
+          <div class="box weight"><div class="label">Token Embedding</div><div class="note">lookup table: one row per vocabulary id. Params: vocab_size × d_model = 32000 × 384 ≈ 12.29M</div></div>
+          <div class="box weight"><div class="label">Position Embedding</div><div class="note">lookup table: one row per position 0..511. Params: max_seq_len × d_model = 512 × 384 ≈ 196.6K</div></div>
+        </div>
+        <div class="merge-line"></div>
+        <div class="arrow">add element-wise, then Dropout</div>
+        <div class="box"><div class="label">Positioned embeddings</div><div class="shape">(batch, seq_len, d_model=384)</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> repeated 8 times (n_layers) — loops back into itself</div>
+        <div class="box wide"><div class="label">Transformer Block</div><div class="note">see section 5 — same shape in and out. Has its OWN 2 LayerNorms inside, created fresh for each of the 8 blocks (16 LayerNorms total across all blocks). Params PER block ≈ 1.77M (attention ≈ 590K + feed-forward ≈ 1.18M + its 2 LayerNorms ≈ 1.5K) → × 8 blocks ≈ 14.2M total</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> AFTER all 8 transformer blocks have run — this box exists and runs only ONCE in the whole model</div>
+        <div class="box highlight"><div class="label">Final LayerNorm</div><div class="note">self.final_norm in transformer.py — a SEPARATE, single LayerNorm, not one of the 16 inside the blocks. 2×d_model = 768 params.</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box weight"><div class="label">Output Head (Linear)</div><div class="note">weights are TIED to the token embedding — saves ~12M parameters. Would otherwise cost d_model × vocab_size ≈ 12.29M params; tying makes it 0 EXTRA params</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Logits</div><div class="shape">(batch, seq_len, vocab_size=32000)</div><div class="note">one score per vocabulary word, at every position</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> only during training, when targets are given</div>
+        <div class="box"><div class="label">Cross-Entropy Loss</div><div class="note">compares logits at position t to the real token at position t+1</div></div>
+      </div>
+      <div class="callout">
+        <strong>Weight tying:</strong> the output head reuses the exact same matrix as the
+        token embedding (just used the opposite way round — from <code>d_model</code> back
+        to <code>vocab_size</code>). The reasoning: if two tokens have similar embeddings,
+        the model should also assign them similar output probabilities.
+      </div>
+      <div class="callout">
+        <strong>Where exactly is the "Final LayerNorm"?</strong> There are
+        <strong>17 LayerNorms total</strong> in the whole model: 2 live INSIDE each of the
+        8 Transformer blocks (one before attention, one before the feed-forward — see
+        section 5), created 8 separate times, once per block — that's 16. Then there is
+        <strong>exactly one more</strong>, <code>self.final_norm</code>, created a single
+        time in <code>TransformerLM.__init__</code> and applied a single time in
+        <code>forward()</code>, sitting AFTER the 8th block finishes and BEFORE the
+        output head. It is highlighted above to show it is not part of the repeating
+        block — the arrow loop ends, then this one extra box runs once, then the
+        output head runs.
+        <br><br>
+        <strong>Why 3 different kinds of LayerNorm, and what does each one actually do?</strong>
+        All 17 LayerNorms do the exact same math — renormalize a vector to mean 0,
+        variance 1, then rescale with their own learned <code>gamma</code>/<code>beta</code>.
+        What differs is WHERE each one sits, and so WHAT it is cleaning up:
+        <ul>
+          <li><strong>LayerNorm #1 (pre-attention, inside each block):</strong> sits right
+          before Multi-Head Attention. Its job: hand attention a nicely-scaled input, so
+          the Q·K dot products used to compute attention scores aren't thrown off by
+          unusually large or small values arriving from the previous block.</li>
+          <li><strong>LayerNorm #2 (pre-feed-forward, inside each block):</strong> sits right
+          before the Feed-Forward Network, after attention's output has been added back
+          (residual). Its job: re-stabilize the vector again, since the residual add can
+          push values to a different scale, before the FFN expands it to 1536 dimensions.</li>
+          <li><strong>Final LayerNorm (once, after block #8):</strong> sits right before the
+          output head. Its job: after 8 rounds of residual additions have accumulated,
+          values can have drifted far from a clean scale — this one re-normalizes
+          everything ONE LAST TIME so the output head (which converts to vocabulary
+          logits) receives stable, well-scaled input instead of arbitrarily large or
+          small numbers.</li>
+        </ul>
+        In short: the 2 in-block LayerNorms keep each block's internal computations
+        (attention, then feed-forward) numerically well-behaved; the Final LayerNorm
+        keeps the very end of the whole stack well-behaved before prediction.
+      </div>
+      <div class="callout">
+        <strong>Total parameter count</strong> — adding up every box above
+        (see <code>model_config.py</code> for the full derivation of each term):
+        <table class="glossary">
+          <tr><th>Component</th><th>Formula</th><th>Count</th></tr>
+          <tr><td>Token + Position Embeddings</td><td>vocab_size×d_model + max_seq_len×d_model</td><td>12.29M + 0.2M ≈ 12.48M</td></tr>
+          <tr><td>8 × Transformer Block</td><td>8 × (4×d_model² + 2×d_model×d_ff + 4×d_model)</td><td>8 × 1.77M ≈ 14.2M</td></tr>
+          <tr><td>Final LayerNorm</td><td>2×d_model</td><td>768</td></tr>
+          <tr><td>Output Head</td><td>tied to embeddings</td><td>+0 (reused)</td></tr>
+          <tr><td><strong>Total</strong></td><td></td><td><strong>≈ 26.7M parameters</strong></td></tr>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="transformer-block">
+      <h2>6. Inside one Transformer block</h2>
+      <p>
+        <code>transformer_block.py</code> uses a <strong>pre-norm</strong> design:
+        normalize first, then apply the sub-layer, then add the ORIGINAL input back
+        (a "residual connection"). This keeps gradients flowing cleanly through all 8
+        stacked blocks.
+      </p>
+      <div class="flow">
+        <div class="box"><div class="label">Input x</div><div class="shape">(batch, seq_len, 384)</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">LayerNorm #1 of this block</div><div class="note">one of 16 "inside-block" LayerNorms total (2 × 8 blocks) — NOT the Final LayerNorm from section 4. Params: 2×d_model = 768</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Multi-Head Causal Self-Attention</div><div class="note">section 6 — the model "gathers context" here. Params: 4×d_model² ≈ 589.8K (W_Q, W_K, W_V, W_O)</div></div>
+        <div class="arrow">+ x (residual add), then Dropout</div>
+        <div class="box"><div class="label">x (after attention)</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">LayerNorm #2 of this block</div><div class="note">the other of this block's 2 LayerNorms — still NOT the Final LayerNorm. Params: 2×d_model = 768</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Feed-Forward Network</div><div class="note">the model "thinks about" what it gathered — expand to 1536, GELU, shrink back to 384. Params: 2×(d_model×d_ff) ≈ 1.18M</div></div>
+        <div class="arrow">+ x (residual add), then Dropout</div>
+        <div class="box"><div class="label">Output</div><div class="shape">(batch, seq_len, 384) — same shape as the input</div></div>
+      </div>
+      <div class="callout">
+        <strong>Why residual connections (the "+ x" step)?</strong> Instead of forcing each
+        block to invent a whole new representation, it only has to learn the
+        <em>difference</em> from its input. This makes very deep stacks of blocks much
+        easier to train.
+      </div>
+      <div class="callout">
+        <strong>These 2 LayerNorms are not the "Final LayerNorm".</strong> This whole box
+        (Input x → ... → Output) repeats 8 times — once per block — so these 2 LayerNorms
+        get created 8 separate times too (16 total), each with its own independent
+        learned <code>gamma</code>/<code>beta</code> values. The <em>Final LayerNorm</em>
+        shown in section 4 is a completely different, single LayerNorm that exists only
+        once, applied only after block #8 has finished — see the highlighted box there.
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="attention">
+      <h2>7. Attention, step by step</h2>
+      <p>
+        This is the part of the model you should be able to explain at the deepest level.
+        Everything below happens inside <code>MultiHeadAttention.forward()</code> in
+        <code>attention.py</code>, for <code>n_heads = 6</code> heads, each working in a
+        <code>d_k = d_model / n_heads = 64</code>-dimensional space.
+      </p>
+
+      <div class="flow">
+        <div class="box"><div class="label">Input x</div><div class="shape">(batch, seq_len, 384)</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> three SEPARATE learned linear layers, applied to the same x</div>
+        <div class="row">
+          <div class="box weight narrow"><div class="label">W_Q</div><div class="note">"what am I looking for?" — (d_model, d_model), 147,456 params</div></div>
+          <div class="box weight narrow"><div class="label">W_K</div><div class="note">"what do I contain?" — (d_model, d_model), 147,456 params</div></div>
+          <div class="box weight narrow"><div class="label">W_V</div><div class="note">"what info do I carry?" — (d_model, d_model), 147,456 params</div></div>
+        </div>
+        <div class="row">
+          <div class="box narrow"><div class="label">Q</div><div class="shape">(batch, seq, 384)</div></div>
+          <div class="box narrow"><div class="label">K</div><div class="shape">(batch, seq, 384)</div></div>
+          <div class="box narrow"><div class="label">V</div><div class="shape">(batch, seq, 384)</div></div>
+        </div>
+
+        <div class="arrow"><span class="glyph">↓</span> reshape + transpose: split the 384 dimensions into 6 heads of 64 each</div>
+        <div class="row">
+          <div class="box narrow"><div class="label">Q</div><div class="shape">(batch, 6, seq, 64)</div></div>
+          <div class="box narrow"><div class="label">K</div><div class="shape">(batch, 6, seq, 64)</div></div>
+          <div class="box narrow"><div class="label">V</div><div class="shape">(batch, 6, seq, 64)</div></div>
+        </div>
+
+        <div class="merge-line"></div>
+        <div class="arrow">Q · Kᵀ, divided by √64 (keeps the numbers in a reasonable range for softmax)</div>
+        <div class="box"><div class="label">Raw attention scores</div><div class="shape">(batch, 6, seq, seq)</div><div class="note">scores[i][j] = how much token i should attend to token j</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> add the causal mask</div>
+        <div class="box"><div class="label">Masked scores</div><div class="note">every position j &gt; i (a FUTURE token) is set to −infinity, so it gets 0 weight after softmax — this is what makes the model "causal": it can never peek ahead</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> softmax over the last dimension (each row now sums to 1)</div>
+        <div class="box"><div class="label">Attention weights</div><div class="shape">(batch, 6, seq, seq)</div><div class="note">this is exactly what attention_analysis.py visualizes as a heatmap</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> multiply by V — a weighted blend of every (allowed) position's "content"</div>
+        <div class="box"><div class="label">Context</div><div class="shape">(batch, 6, seq, 64)</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span> transpose back + merge the 6 heads of 64 into one 384-dim vector per token</div>
+        <div class="box"><div class="label">Concatenated heads</div><div class="shape">(batch, seq, 384)</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box weight"><div class="label">W_O (output projection)</div><div class="note">mixes information across all 6 heads before it leaves this layer — (d_model, d_model), 147,456 params. Total for this attention layer: 4 × 147,456 ≈ 589.8K</div></div>
+
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Attention output</div><div class="shape">(batch, seq, 384)</div></div>
+      </div>
+
+      <h3>Why 6 separate heads instead of 1 big one?</h3>
+      <p>
+        Each head only sees a 64-dimensional "slice" of the information, so it can
+        specialize. In <code>attention_analysis.py</code> you can actually measure this:
+        some heads turn out to mostly look at the token right before them ("local /
+        positional" heads — low <em>mean attention distance</em>), while others pull in
+        information from much further back ("long-range / content-based" heads).
+      </p>
+
+      <h3>Why does the causal mask matter?</h3>
+      <p>
+        Without it, position 3 could see position 7 — meaning the model could
+        "cheat" by looking at the very word it's supposed to be predicting.
+        <code>attention.py</code>'s own self-test actually verifies this: it changes a
+        future token and checks that earlier positions' outputs don't change at all.
+      </p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="training-loop">
+      <h2>8. Training loop (train.py)</h2>
+      <p>This is the control flow for every single training step, repeated until the data runs out (one epoch), for <code>num_epochs = 2</code> epochs.</p>
+
+      <div class="flow">
+        <div class="box"><div class="label">Get next batch</div><div class="shape">(input_ids, targets), both (32, 512)</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Update learning rate</div><div class="note">linear warmup (2000 steps) then cosine decay — get_lr()</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Forward pass (mixed precision)</div><div class="note">model(input_ids, targets) → logits, loss</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Backward pass</div><div class="note">loss.backward() via the AMP GradScaler</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box"><div class="label">Clip gradients</div><div class="note">cap total gradient norm at 1.0 — stops any single bad batch from blowing up training</div></div>
+        <div class="arrow"><span class="glyph">↓</span></div>
+        <div class="box weight"><div class="label">Optimizer step (AdamW)</div><div class="note">this is the step that actually changes the model's weights</div></div>
+        <div class="arrow"><span class="glyph">↓</span> every 1000 steps</div>
+        <div class="row">
+          <div class="box narrow"><div class="label">evaluate()</div><div class="note">val loss + perplexity; save as "best" if it improved</div></div>
+          <div class="box narrow"><div class="label">save_checkpoint()</div><div class="note">weights + optimizer state + step + config</div></div>
+        </div>
+        <div class="loopback">↻ back to "Get next batch" — until every batch in this epoch is used, then start the next epoch</div>
+      </div>
+
+      <div class="callout">
+        <strong>Why save the optimizer's state, not just the model's weights?</strong>
+        AdamW keeps a running memory of past gradients for every parameter. If a Colab
+        disconnect loses that memory, training effectively "forgets" its momentum and
+        the first steps after resuming are much less stable. Saving it means resuming is
+        exactly as if training never stopped.
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="evaluation">
+      <h2>9. Evaluation pipeline</h2>
+      <p>
+        All four scripts below start the same way — load the best checkpoint
+        (<code>train/checkpoints_full/best/latest.pt</code>) and rebuild the exact model
+        architecture from the config saved inside it — then each answers a different
+        question.
+      </p>
+
+      <h3>generate.py — "What does it actually produce?"</h3>
+      <p>
+        Encodes a Hindi prompt, then calls <code>model.generate()</code>, which repeats:
+        run the model → look at the logits for the LAST position only → pick the next
+        token (greedy, or sampled with temperature) → append it → repeat. Done at
+        temperatures 0.0 (greedy), 0.5, 1.0, 1.5.
+      </p>
+
+      <h3>metrics.py — "How surprised is it by real text?"</h3>
+      <p>
+        Runs the model over held-out <code>test.txt</code> and sums the cross-entropy
+        loss (in nats) over every predicted token. Two numbers come out of that one sum:
+        <strong>perplexity</strong> (<code>e</code> raised to the average loss — roughly
+        "how many words the model is choosing between, on average") and
+        <strong>bits-per-byte</strong> (the same total loss, converted to bits and divided
+        by the number of raw UTF-8 bytes of text — this makes scores comparable even if a
+        different tokenizer were used).
+      </p>
+
+      <h3>generation_quality.py — "Does the generated text actually match?"</h3>
+      <p>
+        Cuts held-out text into a short prompt + a reference continuation, generates a
+        same-length continuation with the model, then compares them with BLEU, chrF /
+        chrF++, and ROUGE-L (word/character-overlap metrics), plus repetition rate and
+        Distinct-1 / Distinct-2 (how varied the generated words are).
+      </p>
+
+      <h3>attention_analysis.py — "What did each head actually learn?"</h3>
+      <p>
+        Runs a sentence through the model and keeps the attention weights from every
+        layer (the same numbers shown in section 6). Turns them into:
+      </p>
+      <ul>
+        <li><strong>Heatmaps</strong> — one grid per head, showing exactly which earlier token each token attends to.</li>
+        <li><strong>Attention entropy</strong> — is a head's attention spread out over many tokens, or sharply focused on one or two?</li>
+        <li><strong>Mean attention distance</strong> — on average, how many tokens back does a head look? Low = local/positional head. High = long-range/content-based head.</li>
+      </ul>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="glossary">
+      <h2>10. Glossary (quick reference)</h2>
+      <table class="glossary">
+        <tr><th>Term</th><th>Meaning</th></tr>
+        <tr><td><code>d_model</code></td><td>The size of the vector used to represent every token (384 here). Bigger = more "room" to represent meaning, but more parameters.</td></tr>
+        <tr><td><code>n_heads</code></td><td>How many attention "lenses" run in parallel (6 here). Each one looks at the sequence slightly differently.</td></tr>
+        <tr><td><code>d_k</code></td><td><code>d_model / n_heads</code> (64 here) — the size each individual head works with.</td></tr>
+        <tr><td><code>n_layers</code></td><td>How many Transformer blocks are stacked (8 here). More layers = the model can build up more complex understanding, step by step.</td></tr>
+        <tr><td><code>d_ff</code></td><td>The "width" the feed-forward network temporarily expands to inside each block (1536 here, 4× d_model).</td></tr>
+        <tr><td>Logits</td><td>Raw, unnormalized prediction scores — one per vocabulary word, at every position. Turned into probabilities by softmax.</td></tr>
+        <tr><td>Causal mask</td><td>Forces each token to only attend to itself and earlier tokens, never future ones — what makes this a valid left-to-right language model.</td></tr>
+        <tr><td>Perplexity</td><td><code>e^(average cross-entropy loss)</code>. Roughly, "how many equally-likely words is the model choosing between?" Lower is better.</td></tr>
+        <tr><td>Checkpoint</td><td>A saved snapshot of everything needed to resume or reuse training: model weights, optimizer state, current step, and the config.</td></tr>
+        <tr><td>Residual connection</td><td>Adding a layer's input back to its output (<code>x + f(x)</code>), so the layer only has to learn the "difference" it should make.</td></tr>
+      </table>
+    </section>
+
+    <footer>
+      Generated as a study aid for this project's viva preparation. Reflects the code as
+      of the Phase 2 evaluation suite (perplexity/BPB, BLEU/chrF/ROUGE-L, diversity
+      diagnostics, attention heatmaps/entropy/mean attention distance).
+    </footer>
+  </main>
+</div>
+
+</body>
+</html>
