@@ -208,20 +208,3 @@ tokenizer training, pretraining) — their outputs already exist on Drive.
    (needs GPU for reasonable runtime; CPU works but is slow).
 7. **Phase 3: Post-finetune attention analysis** — reuses the saved best LoRA
    checkpoint; CPU is fine here too.
-
-## Known limitations
-
-This is a small model (~26.7M params) trained on a modest corpus (~512M
-tokens) on free/low-cost Colab compute — not a production LLM, and the
-results are reported here without inflating them:
-
-- Greedy decoding is noticeably repetitive; sampling at moderate temperature
-  (0.5–1.0) produces more varied but less factually coherent text.
-- BLEU/ROUGE-L scores are low because they're a poor fit for open-ended
-  generation evaluated against a single reference — chrF and the diversity
-  diagnostics are more informative here.
-- The LoRA finetuning set is small (1,800 training examples after splitting),
-  so finetuning gains are modest rather than dramatic.
-- The attention-analysis conclusions are based on a small number of example
-  sentences, intended to be illustrative (and reproducible) rather than a
-  large-scale probing study.
