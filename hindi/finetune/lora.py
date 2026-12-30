@@ -21,6 +21,21 @@ HOW:  For a frozen weight matrix W (shape d_out x d_in), LoRA adds:
   training happens. Finetuning then gradually "nudges" the output away
   from the pretrained behavior, instead of starting from a random,
   untrained correction that would initially make outputs worse.
+
+⚠️ VIVA: Why not merge (B @ A) into W for inference?
+  Using (W + scaling*(B @ A)) as one merged matrix would give the exact
+  same output — but we keep them as two separate matmuls, added together,
+  on purpose:
+    1. Transparency: lora_A/lora_B stay visible as their own parameters,
+       so it's easy to point at exactly what finetuning changed.
+    2. Tiny checkpoints: save_lora_checkpoint() only saves lora_A/lora_B
+       (a few hundred KB), not a modified copy of the whole base model.
+    3. Swappable adapters: W never changes, so the same frozen base model
+       can reuse a different LoRA adapter, or none at all, with no
+       "unmerge" step needed first.
+    4. The extra matmul this costs is negligible at this model's size —
+       merging is a real production-inference optimization, but isn't
+       worth the complexity here.
 """
 
 import torch
@@ -84,6 +99,9 @@ class LoRALinear(nn.Module):
         # x @ A^T has shape (..., r); then @ B^T brings it back to (..., d_out)
         lora_out = self.lora_dropout(x) @ self.lora_A.t() @ self.lora_B.t()
 
+        # ⚠️ VIVA: We add base_out + correction here rather than merging
+        # (B @ A) into self.base.weight once and doing a single matmul.
+        # See the module docstring above ("Why not merge...") for why.
         return base_out + self.scaling * lora_out
 
 

@@ -321,7 +321,8 @@
     <a href="#attention">7. Attention, step by step</a>
     <a href="#training-loop">8. Training loop</a>
     <a href="#evaluation">9. Evaluation pipeline</a>
-    <a href="#glossary">10. Glossary</a>
+    <a href="#lora-finetuning">10. LoRA finetuning</a>
+    <a href="#glossary">11. Glossary</a>
   </nav>
 
   <main>
@@ -873,8 +874,44 @@
     </section>
 
     <!-- ============================================================ -->
+    <section id="lora-finetuning">
+      <h2>10. LoRA finetuning</h2>
+      <p>
+        After pretraining, finetuning uses <strong>LoRA</strong> (Low-Rank Adaptation,
+        <code>finetune/lora.py</code>) instead of updating every weight in the model.
+        <code>apply_lora_to_attention()</code> wraps <code>W_Q</code> and <code>W_V</code>
+        in each attention block with a <code>LoRALinear</code> module. The original weight
+        <code>W</code> is frozen completely; two small new matrices <code>A</code> (shape
+        <code>r × d_in</code>) and <code>B</code> (shape <code>d_out × r</code>), with
+        <code>r = 8</code>, are trained instead. At every forward pass:
+      </p>
+      <div class="flow">
+        <div class="box"><div class="label">output</div><div class="note">= W @ x &nbsp;+&nbsp; scaling · (B @ A) @ x</div></div>
+      </div>
+      <p>
+        <code>B</code> starts at all zeros, so at the very start of finetuning the
+        correction is exactly 0 and the model behaves identically to the pretrained
+        checkpoint — finetuning then gradually nudges it away from that starting point.
+      </p>
+
+      <h3>Why don't we merge B @ A into W for inference?</h3>
+      <p>
+        Mathematically, using <code>W + scaling·(B @ A)</code> as a single merged weight
+        would give the exact same output — but <code>lora.py</code> deliberately keeps
+        <code>W</code> and <code>B @ A</code> as two separate matmuls, added together,
+        for a few simple reasons:
+      </p>
+      <ul>
+        <li><strong>Transparency.</strong> Keeping <code>lora_A</code>/<code>lora_B</code> as their own parameters makes it easy to point at exactly what's being trained and explain the mechanism — merging would hide that structure inside one ordinary-looking weight matrix.</li>
+        <li><strong>Tiny checkpoints.</strong> <code>save_lora_checkpoint()</code> saves only <code>lora_A</code>/<code>lora_B</code> (a few hundred KB), not a modified copy of the whole ~26.7M-parameter base model. Merging would mean saving (or reconstructing) a full modified model instead.</li>
+        <li><strong>Swappable adapters.</strong> Since <code>W</code> is never touched, the same frozen base model can be reused with a different LoRA adapter applied, or with no adapter at all, with no "unmerge" step needed first.</li>
+        <li><strong>Negligible extra cost here.</strong> Merging is a real optimization used in production to shave off inference latency — but at this model's size, the one extra small matmul costs essentially nothing, so there's no real benefit to merging for this project.</li>
+      </ul>
+    </section>
+
+    <!-- ============================================================ -->
     <section id="glossary">
-      <h2>10. Glossary (quick reference)</h2>
+      <h2>11. Glossary (quick reference)</h2>
       <table class="glossary">
         <tr><th>Term</th><th>Meaning</th></tr>
         <tr><td><code>d_model</code></td><td>The size of the vector used to represent every token (384 here). Bigger = more "room" to represent meaning, but more parameters.</td></tr>
