@@ -133,18 +133,42 @@ finetuned model, heatmaps (early layer 0 and late layer 7, all 6 heads),
 per-head attention entropy, and mean attention distance were computed on
 held-out Hindi sentences.
 
-- Pretrained attention heatmaps: [Drive folder](https://drive.google.com/drive/folders/1_w6L1aTR6gJNMLrluQvRoZPsmIRWQI0P?usp=sharing)
-- Post-finetune attention heatmaps: [Drive folder](https://drive.google.com/drive/folders/1-Yu0T_DsQ_lLojCn6uIe-B7RvV93nF86?usp=sharing)
-- Mean attention distance per head/layer — [pretrained](https://drive.google.com/file/d/1LrgdtZbPo57_ezHCTbZEmT-0aKzwKlCu/view?usp=sharing),
-  [finetuned](https://drive.google.com/file/d/1S3nZSPKfcagyL16edKE2yUbXaDtLuL0w/view?usp=sharing)
-- Pretrained vs. finetuned comparison (layer 7): [plot](https://drive.google.com/file/d/1fHVbFhF0NNvcch0o_oJXUuoDIzShSuAQ/view?usp=sharing)
+**Every head specializes differently, even within one layer** — mean attention
+distance across all 8 layers × 6 heads (pretrained model), ranging from
+heads that barely look past the previous token to heads that average over
+3 tokens back:
+
+![Mean attention distance per head and layer](report/hindi_attention_distance.png)
+
+**Contrast between a local head and a long-range head** (both post-finetune,
+same held-out sentence "भारत एक विविधताओं से भरा देश है।" — "India is a country
+full of diversities"): Layer 0 Head 4 attends mostly to nearby/diagonal
+positions (a local/positional head), while Layer 7 Head 2 consistently
+anchors almost all of its attention back to the first token of the sentence
+regardless of query position (a long-range, content-independent "attention
+sink" pattern):
+
+<table>
+<tr>
+<td><img src="report/attention_heatmaps_finetuned/layer0_head4.png" alt="Layer 0 Head 4 attention heatmap (local/positional)" width="420"></td>
+<td><img src="report/attention_heatmaps_finetuned/layer7_head2.png" alt="Layer 7 Head 2 attention heatmap (long-range, attention-sink)" width="420"></td>
+</tr>
+</table>
+
+**What finetuning changed**: comparing layer 7 (closest to the output head)
+pretrained vs. finetuned, head-by-head:
+
+![Mean attention distance, pretrained vs finetuned, layer 7](report/hindi_attention_comparison.png)
 
 **Finding**: both models show a mix of local/positional heads (mean attention
 distance < 2 tokens) and long-range/content-based heads across all 8 layers.
-Comparing layer 7 head-by-head, LoRA finetuning produced small, mixed shifts
-in mean attention distance (roughly ±0.1–0.3 tokens per head) rather than a
-dramatic restructuring — consistent with LoRA being a small, low-rank
-correction on top of a frozen base model, not a full retrain.
+LoRA finetuning produced small, mixed shifts in mean attention distance
+(roughly ±0.1–0.3 tokens per head) rather than a dramatic restructuring —
+consistent with LoRA being a small, low-rank correction on top of a frozen
+base model, not a full retrain. Interestingly, Layer 7 Head 2 (the
+attention-sink head shown above) is also the head that shifted the *most*
+(+0.27 tokens) — finetuning made its already-strong sink behavior slightly
+stronger.
 
 ## Repository structure
 
