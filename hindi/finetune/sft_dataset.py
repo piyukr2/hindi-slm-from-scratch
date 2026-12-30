@@ -113,7 +113,7 @@ def _is_reasoning_flavored(instruction, input_text):
     return any(keyword in combined for keyword in REASONING_KEYWORDS)
 
 
-def load_reasoning_subset(n_examples=6000, seed=42,
+def load_reasoning_subset(n_examples=3000, seed=42,
                            dataset_name="FreedomIntelligence/alpaca-gpt4-hindi"):
     """
     Download the dataset and return a list of up to `n_examples` dicts,
@@ -196,7 +196,7 @@ class SFTDataset(Dataset):
     correctly (see __init__ below).
     """
 
-    def __init__(self, examples, tokenizer_path, max_len=512, pad_id=0, eos_id=3):
+    def __init__(self, examples, tokenizer_path, max_len=320, pad_id=0, eos_id=3):
         self.sp = spm.SentencePieceProcessor()
         self.sp.load(tokenizer_path)
 
@@ -262,7 +262,7 @@ class SFTDataset(Dataset):
         return input_ids, targets
 
 
-def build_sft_dataset(tokenizer_path, n_examples=6000, max_len=512,
+def build_sft_dataset(tokenizer_path, n_examples=3000, max_len=320,
                        pad_id=0, eos_id=3, seed=42,
                        dataset_name="FreedomIntelligence/alpaca-gpt4-hindi"):
     """Convenience one-call entry point: download, filter, tokenize."""

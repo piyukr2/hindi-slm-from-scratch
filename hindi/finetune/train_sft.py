@@ -141,26 +141,30 @@ def train_sft(model, train_loader, device, val_loader=None, num_epochs=3,
 
 
 def run_sft(project_dir, pretrained_checkpoint=None, r=8, alpha=16,
-            lora_dropout=0.05, n_examples=6000, max_len=512,
+            lora_dropout=0.05, n_examples=3000, max_len=320,
             batch_size=8, num_epochs=3, lr=3e-4, device=None):
     """
     Convenience entry point: loads the pretrained checkpoint, applies
     LoRA, builds the reasoning-flavored SFT dataset, trains, saves the
     LoRA checkpoint, and runs a quick before/after generation check.
 
-    ⚠️ VIVA: max_len=512 matches the pretrained model's max_seq_len (see
-    configs/model_config.py) — that's the hard ceiling, since the model
-    only has learned position embeddings for positions 0-511. With the
-    earlier max_len=256, roughly half of the examples (prompt + answer
-    combined) were too long and got skipped entirely; 512 keeps far more
-    of them, giving SFT a bigger training set to learn from.
+    ⚠️ VIVA: max_len directly sets the per-step compute cost, not just
+    which examples survive — SFTDataset right-pads EVERY example to
+    exactly max_len tokens, so every batch has shape
+    (batch_size, max_len) regardless of how short the actual text is.
+    Attention cost scales roughly with max_len², so max_len=320 (instead
+    of 512) cuts attention compute to roughly (320/512)² ≈ 39% per step,
+    while still keeping noticeably more examples than max_len=256 did.
+    This is a speed/dataset-size tradeoff: raise it back towards 512 if
+    you want more examples kept and can afford the slower per-step cost;
+    lower it if even 320 is too slow (comparing 3 LoRA ranks back-to-back
+    makes this cost 3x).
 
-    ⚠️ VIVA: n_examples=6000 — the dataset has 6,587 reasoning-flavored
-    examples total (see load_reasoning_subset's print output). Asking
-    for 6,000 stays WITHIN that pool, so every example is still genuinely
-    reasoning-flavored — no generic non-reasoning examples get mixed in
-    to "top up" the count, unlike the earlier n_examples=3000 default,
-    which only used about half the available reasoning-flavored pool.
+    ⚠️ VIVA: n_examples=3000 — the dataset has 6,587 reasoning-flavored
+    examples total (see load_reasoning_subset's print output), so 3,000
+    stays comfortably within that pool (no generic non-reasoning
+    examples mixed in), while keeping total training time per rank
+    manageable for comparing 3 ranks in one sitting.
     """
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
