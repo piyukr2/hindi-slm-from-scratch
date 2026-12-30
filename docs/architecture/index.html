@@ -313,16 +313,17 @@
   <nav>
     <div class="nav-title">Contents</div>
     <a href="#overview">1. What is this project?</a>
-    <a href="#reading-order">2. Reading order</a>
-    <a href="#key-terms">3. Key terms (SentencePiece, metrics)</a>
-    <a href="#pipeline">4. End-to-end pipeline</a>
-    <a href="#model-architecture">5. Model architecture</a>
-    <a href="#transformer-block">6. Inside one block</a>
-    <a href="#attention">7. Attention, step by step</a>
-    <a href="#training-loop">8. Training loop</a>
-    <a href="#evaluation">9. Evaluation pipeline</a>
-    <a href="#lora-finetuning">10. LoRA finetuning</a>
-    <a href="#glossary">11. Glossary</a>
+    <a href="#design-and-results">2. Design decisions &amp; results</a>
+    <a href="#reading-order">3. Reading order</a>
+    <a href="#key-terms">4. Key terms (SentencePiece, metrics)</a>
+    <a href="#pipeline">5. End-to-end pipeline</a>
+    <a href="#model-architecture">6. Model architecture</a>
+    <a href="#transformer-block">7. Inside one block</a>
+    <a href="#attention">8. Attention, step by step</a>
+    <a href="#training-loop">9. Training loop</a>
+    <a href="#evaluation">10. Evaluation pipeline</a>
+    <a href="#lora-finetuning">11. LoRA finetuning</a>
+    <a href="#glossary">12. Glossary</a>
   </nav>
 
   <main>
@@ -364,8 +365,111 @@
     </section>
 
     <!-- ============================================================ -->
+    <section id="design-and-results">
+      <h2>2. Design decisions &amp; results (read this if you only read one section)</h2>
+      <p>
+        The sections after this one walk through the code in detail. This section is the
+        "big picture" — what was decided, why, and what actually happened when it ran —
+        for coming back to this project later without re-reading the code.
+      </p>
+
+      <h3>Scope: one language, not two</h3>
+      <p>
+        This project was originally scoped against a course assignment that required
+        <strong>two</strong> independent monolingual models — a higher-resource language
+        (Model H) and a lower-resource one (Model L, e.g. Nepali). Partway through, the
+        project was repointed at being a <strong>resume/portfolio piece</strong> rather than
+        a graded submission, and Model L (Nepali) was deliberately dropped — a
+        Nepali data/tokenizer/model pipeline was started and then removed. Everything in
+        this repo is Hindi-only (Model H) by design, not because Model L failed.
+      </p>
+
+      <h3>Data strategy</h3>
+      <p>
+        Target: ~500M tokens for the Hindi corpus, from two sources — manually scraped
+        Hindi web text (<code>hindi_scraped.txt</code>, 141,419 documents) and public
+        Hugging Face datasets (Hindi Wikipedia, <code>ai4bharat/sangraha</code>). An early
+        design requirement was that <strong>at least 20% of tokens come from the manual
+        scrape</strong>; this was later dropped in favor of simply hitting the ~500M-token
+        target — all scraped data is kept, and downloaded data fills the remaining budget,
+        with no fixed ratio enforced. The corpus that resulted: ~2.2B characters total
+        (train+val+test), ~461M tokens in the train split alone (~92% of the 500M target;
+        accepted as final rather than re-tuning to close the remaining gap), with manual
+        scraped text making up about 7.5% of characters.
+      </p>
+
+      <h3>Tokenizer</h3>
+      <p>
+        SentencePiece BPE, trained from scratch (no pretrained tokenizer), 32,000-token
+        vocabulary. On held-out text: 1.23 tokens/word average fertility, 4.25
+        characters/token, 0.18% unknown-token rate — a vocabulary this size comfortably
+        covers the corpus without an excessive unknown-token rate.
+      </p>
+
+      <h3>Model &amp; pretraining</h3>
+      <p>
+        A ~26.7M-parameter decoder-only Transformer (<code>d_model=384, n_heads=6,
+        n_layers=8, d_ff=1536</code> — see section 6 for the full breakdown), trained with
+        AdamW, linear warmup over 2,000 steps then cosine decay, gradient clipping at 1.0,
+        for 2 epochs (56,798 total steps). Checkpointing and validation run every 1,000
+        steps so a Colab disconnect never loses more than that much progress.
+      </p>
+      <div class="callout">
+        <strong>Pretraining result (best checkpoint, step 56,000):</strong> validation
+        cross-entropy loss 3.9504 nats → <strong>perplexity 51.95</strong>,
+        <strong>bits-per-byte 0.5227</strong> (test set, first 2M tokens). Greedy-decoded
+        generations are noticeably repetitive (a known small-LM failure mode, not a
+        bug) — mitigated afterward by adding an optional <code>repetition_penalty</code>
+        parameter to <code>generate()</code>.
+      </div>
+
+      <h3>Finetuning strategy: LoRA, with a rank comparison</h3>
+      <p>
+        Rather than picking one LoRA rank arbitrarily, three ranks were trained
+        independently (r=4, 8, 16, each with <code>alpha=2r</code> to keep the same
+        scaling factor) and compared by <strong>held-out validation loss</strong> — not
+        training loss, which would unfairly favor the higher-rank adapter just for having
+        more capacity to memorize a small finetuning set. A fixed random-split seed
+        ensured every rank trained/validated on the exact same 1,800/200 example split.
+      </p>
+      <div class="callout">
+        <strong>Rank comparison result:</strong> r=4 → 3.6260, r=8 → 3.6069,
+        <strong>r=16 → 3.5867 (best)</strong>. Gains across epochs were modest
+        (3.638 → 3.605 → 3.587) — expected, given the small finetuning set (1,800
+        training examples). <strong>Design deviation from the original assignment spec:</strong>
+        finetuning uses a filtered, reasoning-flavored subset of the downloaded
+        <code>FreedomIntelligence/alpaca-gpt4-hindi</code> dataset, not a self-generated
+        synthetic comparative-reasoning dataset — an explicit, deliberate choice once this
+        became a portfolio project rather than a graded submission.
+      </div>
+
+      <h3>Attention analysis findings</h3>
+      <p>
+        Because attention was implemented from scratch, every head's weights are directly
+        inspectable (heatmaps, entropy, mean attention distance — see sections 8 and 10).
+        Both before and after LoRA finetuning, every layer shows a <strong>mix of
+        local/positional heads</strong> (mean attention distance &lt; 2 tokens) and
+        <strong>long-range/content-based heads</strong> — the model did learn
+        differentiated head behavior, not uniform attention. One late-layer head (Layer 7,
+        Head 2) behaves as an <strong>"attention sink"</strong>: it anchors almost all of
+        its attention back to the sentence's first token regardless of query position.
+        Comparing pretrained vs. finetuned, LoRA produced only small, mixed per-head shifts
+        in mean attention distance (roughly ±0.1–0.3 tokens) — consistent with LoRA being a
+        small correction on a frozen base model, not a full retrain. That same sink head
+        (Layer 7, Head 2) was the single most-shifted head after finetuning (+0.27 tokens),
+        i.e. finetuning made its already-strong sink behavior slightly stronger.
+      </p>
+      <p>
+        See the project <a href="../../README.md">README</a> for the actual plots (mean
+        attention distance per head/layer, local-vs-long-range heatmap pair, pretrained-vs-
+        finetuned comparison) and the full generation-quality metrics table (BLEU/chrF/
+        ROUGE-L/diversity).
+      </p>
+    </section>
+
+    <!-- ============================================================ -->
     <section id="reading-order">
-      <h2>2. Suggested reading order</h2>
+      <h2>3. Suggested reading order</h2>
       <p>
         Read the files in this order. It goes <em>"small building block first, then the
         thing built from it"</em> — so you never meet code that uses something you
@@ -429,7 +533,7 @@
 
     <!-- ============================================================ -->
     <section id="key-terms">
-      <h2>3. Key terms you'll see throughout this project</h2>
+      <h2>4. Key terms you'll see throughout this project</h2>
       <p>
         A quick, plain-language glossary for two groups of terms that show up
         everywhere in this codebase, before we dive into diagrams that use them.
@@ -559,7 +663,7 @@
 
     <!-- ============================================================ -->
     <section id="pipeline">
-      <h2>4. End-to-end pipeline</h2>
+      <h2>5. End-to-end pipeline</h2>
       <p>This is the whole project in one picture — from raw scraped text to a trained, evaluated model.</p>
 
       <div class="legend">
@@ -589,7 +693,7 @@
 
     <!-- ============================================================ -->
     <section id="model-architecture">
-      <h2>5. Model architecture (TransformerLM)</h2>
+      <h2>6. Model architecture (TransformerLM)</h2>
       <p>
         This is what happens inside <code>TransformerLM.forward()</code> in
         <code>transformer.py</code>, for one batch of token IDs.
@@ -679,7 +783,7 @@
 
     <!-- ============================================================ -->
     <section id="transformer-block">
-      <h2>6. Inside one Transformer block</h2>
+      <h2>7. Inside one Transformer block</h2>
       <p>
         <code>transformer_block.py</code> uses a <strong>pre-norm</strong> design:
         normalize first, then apply the sub-layer, then add the ORIGINAL input back
@@ -719,7 +823,7 @@
 
     <!-- ============================================================ -->
     <section id="attention">
-      <h2>7. Attention, step by step</h2>
+      <h2>8. Attention, step by step</h2>
       <p>
         This is the part of the model you should be able to explain at the deepest level.
         Everything below happens inside <code>MultiHeadAttention.forward()</code> in
@@ -792,7 +896,7 @@
 
     <!-- ============================================================ -->
     <section id="training-loop">
-      <h2>8. Training loop (train.py)</h2>
+      <h2>9. Training loop (train.py)</h2>
       <p>This is the control flow for every single training step, repeated until the data runs out (one epoch), for <code>num_epochs = 2</code> epochs.</p>
 
       <div class="flow">
@@ -826,7 +930,7 @@
 
     <!-- ============================================================ -->
     <section id="evaluation">
-      <h2>9. Evaluation pipeline</h2>
+      <h2>10. Evaluation pipeline</h2>
       <p>
         All four scripts below start the same way — load the best checkpoint
         (<code>train/checkpoints_full/best/latest.pt</code>) and rebuild the exact model
@@ -875,7 +979,7 @@
 
     <!-- ============================================================ -->
     <section id="lora-finetuning">
-      <h2>10. LoRA finetuning</h2>
+      <h2>11. LoRA finetuning</h2>
       <p>
         After pretraining, finetuning uses <strong>LoRA</strong> (Low-Rank Adaptation,
         <code>finetune/lora.py</code>) instead of updating every weight in the model.
@@ -911,7 +1015,7 @@
 
     <!-- ============================================================ -->
     <section id="glossary">
-      <h2>11. Glossary (quick reference)</h2>
+      <h2>12. Glossary (quick reference)</h2>
       <table class="glossary">
         <tr><th>Term</th><th>Meaning</th></tr>
         <tr><td><code>d_model</code></td><td>The size of the vector used to represent every token (384 here). Bigger = more "room" to represent meaning, but more parameters.</td></tr>
@@ -928,9 +1032,13 @@
     </section>
 
     <footer>
-      Generated as a study aid for this project's viva preparation. Reflects the code as
-      of the Phase 2 evaluation suite (perplexity/BPB, BLEU/chrF/ROUGE-L, diversity
-      diagnostics, attention heatmaps/entropy/mean attention distance).
+      Written as a design-and-code reference for this project (originally for viva
+      preparation, now also for picking the project back up later). Reflects the code as
+      of: pretraining + full evaluation suite (perplexity/BPB, BLEU/chrF/ROUGE-L,
+      diversity diagnostics, attention heatmaps/entropy/mean attention distance), plus
+      LoRA finetuning with a 3-rank comparison and post-finetune attention analysis.
+      See section 2 for the results summary, or the project
+      <a href="../../README.md">README</a> for the plots.
     </footer>
   </main>
 </div>
