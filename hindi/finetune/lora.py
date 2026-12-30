@@ -77,8 +77,17 @@ class LoRALinear(nn.Module):
         #   lora_B: (384, 8) =  3,072 params
         #   total per matrix: 6,144 params, vs 147,456 for full finetuning
         #   of that same matrix — about 4% of the cost.
-        self.lora_A = nn.Parameter(torch.zeros(r, d_in))
-        self.lora_B = nn.Parameter(torch.zeros(d_out, r))
+        #
+        # ⚠️ VIVA: device=self.base.weight.device matters because
+        # apply_lora_to_attention() is called AFTER the pretrained model
+        # has already been moved to GPU (model.to(device) happens during
+        # checkpoint loading). A brand-new nn.Parameter defaults to CPU —
+        # without this, lora_A/lora_B would sit on the CPU while every
+        # other tensor in the model is on CUDA, and the matmul in
+        # forward() below would crash with a device-mismatch error.
+        base_device = self.base.weight.device
+        self.lora_A = nn.Parameter(torch.zeros(r, d_in, device=base_device))
+        self.lora_B = nn.Parameter(torch.zeros(d_out, r, device=base_device))
 
         # A gets a small random init (so it has SOME useful starting
         # direction to learn from); B starts at all zeros (see docstring
