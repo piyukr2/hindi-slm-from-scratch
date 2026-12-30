@@ -98,12 +98,19 @@ def train_sft(model, train_loader, device, num_epochs=3, lr=3e-4,
 
 
 def run_sft(project_dir, pretrained_checkpoint=None, r=8, alpha=16,
-            lora_dropout=0.05, n_examples=3000, max_len=256,
+            lora_dropout=0.05, n_examples=3000, max_len=512,
             batch_size=8, num_epochs=3, lr=3e-4, device=None):
     """
     Convenience entry point: loads the pretrained checkpoint, applies
     LoRA, builds the 3,000-example reasoning SFT dataset, trains, saves
     the LoRA checkpoint, and runs a quick before/after generation check.
+
+    ⚠️ VIVA: max_len=512 matches the pretrained model's max_seq_len (see
+    configs/model_config.py) — that's the hard ceiling, since the model
+    only has learned position embeddings for positions 0-511. With the
+    earlier max_len=256, roughly half of the 3,000 examples (prompt +
+    answer combined) were too long and got skipped entirely; 512 keeps
+    far more of them, giving SFT a bigger training set to learn from.
     """
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
