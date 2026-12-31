@@ -36,6 +36,19 @@ HOW:  For a frozen weight matrix W (shape d_out x d_in), LoRA adds:
     4. The extra matmul this costs is negligible at this model's size —
        merging is a real production-inference optimization, but isn't
        worth the complexity here.
+
+⚠️ VIVA: What rank (r) does this project actually use?
+  This module doesn't hardcode one — `r` is a free parameter (default
+  r=8 below is just this class's generic default, used when no caller
+  specifies one). train_sft.py's run_sft() is called once per candidate
+  rank (r=4, 8, 16, each with alpha=2r so scaling=alpha/r stays constant
+  across all three) and the three are compared by HELD-OUT VALIDATION
+  LOSS, not training loss — training loss would unfairly favor the
+  higher-rank adapter just for having more capacity to memorize a small
+  SFT set, not for generalizing better. r=16 came out lowest
+  (val loss 3.5867 vs. 3.6069 for r=8 and 3.6260 for r=4) and is the
+  checkpoint (lora_r16.pt) actually used for this project's reported
+  results and attention analysis.
 """
 
 import torch

@@ -986,8 +986,9 @@
         <code>apply_lora_to_attention()</code> wraps <code>W_Q</code> and <code>W_V</code>
         in each attention block with a <code>LoRALinear</code> module. The original weight
         <code>W</code> is frozen completely; two small new matrices <code>A</code> (shape
-        <code>r × d_in</code>) and <code>B</code> (shape <code>d_out × r</code>), with
-        <code>r = 8</code>, are trained instead. At every forward pass:
+        <code>r × d_in</code>) and <code>B</code> (shape <code>d_out × r</code>) are
+        trained instead, where <code>r</code> (the "rank") is chosen by the comparison
+        described right below — not fixed in advance. At every forward pass:
       </p>
       <div class="flow">
         <div class="box"><div class="label">output</div><div class="note">= W @ x &nbsp;+&nbsp; scaling · (B @ A) @ x</div></div>
@@ -997,6 +998,35 @@
         correction is exactly 0 and the model behaves identically to the pretrained
         checkpoint — finetuning then gradually nudges it away from that starting point.
       </p>
+
+      <h3>Choosing the rank: train 3, keep the best</h3>
+      <p>
+        Rather than picking one LoRA rank up front, <code>train_sft.py</code>'s
+        <code>run_sft()</code> is called once per candidate rank — <code>r = 4, 8, 16</code>
+        (with <code>alpha = 2r</code> each time, so the <code>scaling = alpha/r</code>
+        factor stays identical across all three and only the adapter's capacity differs).
+        Each run rebuilds the model fresh from the same pretrained checkpoint, so the three
+        ranks never interfere with each other or share any trained state.
+      </p>
+      <p>
+        The three are compared by <strong>held-out validation loss</strong>, via
+        <code>evaluate_sft()</code> — deliberately not training loss, which would unfairly
+        favor the higher-rank adapter just for having more capacity to memorize a small
+        training set, rather than actually generalizing better. A 90/10 train/validation
+        split of the SFT dataset uses a <strong>fixed random-split seed</strong>
+        (<code>torch.Generator().manual_seed(42)</code>), so all three ranks train and
+        validate on the exact same 1,800/200-example split — the only thing that differs
+        between runs is the rank itself.
+      </p>
+      <div class="callout">
+        <strong>Result:</strong> r=4 → validation loss 3.6260, r=8 → 3.6069,
+        <strong>r=16 → 3.5867 (lowest — selected)</strong>. The notebook cell
+        (<code>SLM_pretraining.ipynb</code>, Phase 3) loops over all three ranks, collects
+        each <code>{r, alpha, final_val_loss, checkpoint_path}</code> result, and picks
+        <code>min(..., key=lambda r: r['final_val_loss'])</code> — the winning checkpoint
+        (<code>lora_r16.pt</code>) is what the post-finetune attention analysis (section 2)
+        and all reported LoRA results actually use.
+      </div>
 
       <h3>Why don't we merge B @ A into W for inference?</h3>
       <p>
